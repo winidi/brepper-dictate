@@ -143,6 +143,53 @@ DE = {
         "{name} läuft unter {url}.",
     "Found here:":
         "Hier gefunden:",
+    "Hermes on this computer":
+        "Hermes auf diesem PC",
+    "Looking for Hermes…":
+        "Suche Hermes …",
+    "Switch on for Brepper":
+        "Für Brepper einschalten",
+    "Runs Hermes' own commands: keeps its API key or makes one, sets API_SERVER_ENABLED,\ninstalls its gateway to start at login and restarts it. Brepper then enters the\naddress and the key below.":
+        "Führt die Befehle von Hermes selbst aus: behält seinen API-Schlüssel oder legt einen an,\nsetzt API_SERVER_ENABLED, richtet sein Gateway für den Start bei der Anmeldung ein und\nstartet es neu. Adresse und Schlüssel trägt Brepper danach unten ein.",
+    "Or by hand ({shell}), with a key of your own of 16 characters or more. Then click Look again: Brepper enters the address {url} and the key by itself.":
+        "Oder von Hand ({shell}), mit einem eigenen Schlüssel aus mindestens 16 Zeichen. Dann auf "
+        "„Erneut suchen“ klicken: Brepper trägt die Adresse {url} und den Schlüssel selbst ein.",
+    "<your-key>": "<dein-schluessel>",
+    "Hermes runs at {url}.":
+        "Hermes läuft unter {url}.",
+    "Hermes runs at {url}, but wants a key Brepper cannot read here: enter its API_SERVER_KEY below.":
+        "Hermes läuft unter {url}, braucht aber einen Schlüssel, den Brepper hier nicht lesen kann: "
+        "seinen API_SERVER_KEY unten eintragen.",
+    "\"Ask your bot\" uses it.":
+        "„Frag deinen Bot“ nutzt ihn.",
+    "Hermes is installed, but its API for other programs is off. Brepper can switch it on: it sets a key, turns the API on and has Hermes' gateway start at login. A gateway that already runs (for example for Telegram) restarts once, for a few seconds.":
+        "Hermes ist installiert, aber seine Schnittstelle für andere Programme ist aus. Brepper kann sie "
+        "einschalten: Es setzt einen Schlüssel, schaltet die Schnittstelle ein und lässt das Gateway von Hermes "
+        "bei der Anmeldung starten. Ein Gateway, das schon läuft (etwa für Telegram), startet dafür einmal neu, "
+        "für ein paar Sekunden.",
+    "Hermes is not installed. To use it, paste this into {shell}, then type hermes setup there once and click Look again:":
+        "Hermes ist nicht installiert. Dafür das hier in {shell} einfügen, dann dort einmal hermes setup "
+        "eingeben und auf „Erneut suchen“ klicken:",
+    "Setting the key …": "Setze den Schlüssel …",
+    "Switching the API on …": "Schalte die Schnittstelle ein …",
+    "Starting Hermes' gateway …": "Starte das Gateway von Hermes …",
+    "Waiting for Hermes to answer …": "Warte, bis Hermes antwortet …",
+    "Hermes' API is on at {url}, and \"Ask your bot\" uses it.":
+        "Die Schnittstelle von Hermes ist an, unter {url}, und „Frag deinen Bot“ nutzt sie.",
+    "“hermes {cmd}” did not finish within {s} seconds":
+        "„hermes {cmd}“ ist nicht innerhalb von {s} Sekunden fertig geworden",
+    "“hermes {cmd}” could not start: {why}":
+        "„hermes {cmd}“ ließ sich nicht starten: {why}",
+    "“hermes {cmd}” failed: {why}":
+        "„hermes {cmd}“ ist fehlgeschlagen: {why}",
+    "Hermes is not installed on this computer":
+        "Hermes ist auf diesem PC nicht installiert",
+    "Hermes' gateway did not answer at {url}; it wants a different key":
+        "Das Gateway von Hermes hat unter {url} nicht geantwortet; es will einen anderen Schlüssel",
+    "Hermes' gateway did not answer at {url}":
+        "Das Gateway von Hermes hat unter {url} nicht geantwortet",
+    "That did not work: {why}. You can do the same by hand:":
+        "Das hat nicht geklappt: {why}. Du kannst dasselbe von Hand machen:",
     "No agent found on this computer. Enter one below, or install Claude Code.":
         "Auf diesem PC wurde kein Agent gefunden. Trag unten einen ein oder installiere Claude Code.",
     "Set up agent and circle…":
@@ -252,6 +299,12 @@ DE = {
     "No Hermes profile with its own key yet: make one with New profile …":
         "Noch kein Hermes-Profil mit eigenem Schlüssel: eins anlegen mit Neues Profil …",
     "Lock this profile": "Dieses Profil abriegeln",
+    "Checking what the profile {profile} may do …":
+        "Prüfe, was das Profil {profile} darf …",
+    "Locking {profile} …":
+        "Sperre {profile} …",
+    "Making the profile {profile} … this can take a minute.":
+        "Lege das Profil {profile} an … das kann eine Minute dauern.",
     "Brepper cannot check what the profile {profile} may do: {err}":
         "Brepper kann nicht prüfen, was das Profil {profile} darf: {err}",
     "every tool": "alle Werkzeuge",

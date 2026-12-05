@@ -23,6 +23,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
@@ -62,9 +63,16 @@ def version_key(v: str):
     return nums, int(m.group(2) or 0)
 
 
+def is_test_build(v: str) -> bool:
+    """A manual build of a branch (release.yml): 0.0.<run number>."""
+    return re.fullmatch(r"0\.0\.\d+", (v or "").strip()) is not None
+
+
 def is_newer(candidate: str, current: str) -> bool:
     c, k = version_key(candidate), version_key(current)
     if c is None:
+        return False
+    if is_test_build(current):   # a test build stays until the tester installs another one
         return False
     if k is None:            # "dev" (from source) or an old git-hash build: any proper version is newer
         return current != "dev"
@@ -127,6 +135,7 @@ def check(cfg, kind=None, current=None):
     UpdateError when the feed cannot be read."""
     kind = kind or install_kind()
     current = current or current_version()
+    remove_old_downloads()            # what the last update left behind
     if kind not in FEED_KEY:
         return None
     feed = normalize_feed(cfg.get("update_feed"))
@@ -160,11 +169,33 @@ def expected_hash(sums: bytes, name: str) -> str:
     raise UpdateError(tr("The update file is missing from the signed list. Nothing was installed."))
 
 
+DOWNLOAD_PREFIX = "dictate-update-"
+DOWNLOAD_KEEP_S = 3600       # a download this old has been installed (or given up): it may go
+
+
+def remove_old_downloads(now=None, base=None) -> int:
+    """Brepper's own download folders older than an hour, from earlier
+    updates: the installer ran from there (Windows) and could not be deleted
+    while it ran, ~70 MB each. Returns how many went."""
+    base = Path(base or tempfile.gettempdir())
+    now = time.time() if now is None else now
+    gone = 0
+    for folder in base.glob(DOWNLOAD_PREFIX + "*"):
+        try:
+            if folder.is_dir() and not folder.is_symlink() and now - folder.stat().st_mtime > DOWNLOAD_KEEP_S:
+                shutil.rmtree(folder, ignore_errors=True)
+                gone += 1
+        except OSError:
+            continue
+    return gone
+
+
 def download(update: Update, progress=None, public_key_b64: str = PUBLIC_KEY) -> Path:
     """Fetch the file and the signed hash list into a new temporary folder
     and check both. Returns the folder; the file has its feed name in it.
     progress(fraction) is called while downloading."""
-    folder = Path(tempfile.mkdtemp(prefix="dictate-update-"))
+    remove_old_downloads()
+    folder = Path(tempfile.mkdtemp(prefix=DOWNLOAD_PREFIX))
     sums = _fetch(update.feed + "SHA256SUMS")
     sig = _fetch(update.feed + "SHA256SUMS.sig")
     verify_sums(sums, sig, public_key_b64)

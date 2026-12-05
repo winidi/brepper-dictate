@@ -344,3 +344,73 @@ def test_an_unknown_hermes_status_is_shown_in_its_own_words():
     n = bot.notice_of({"kind": "lifecycle", "text": "\u26a0\ufe0f Context is getting long; compressing"})
     assert isinstance(n, bot.Notice) and n.text == "Context is getting long; compressing"
     assert bot.notice_of({"type": "response.created"}) is None and bot.notice_of({"kind": "x", "text": "y"}) is None
+
+
+class StrictResponses(BaseHTTPRequestHandler):
+    """A Responses server like NInfer or vLLM: it wants a model, names any
+    field it does not know, and keeps the conversations it answered."""
+    seen = []
+
+    def log_message(self, *a):
+        pass
+
+    def _error(self, message, param):
+        data = json.dumps({"error": {"message": message, "param": param, "type": "invalid_request_error"}}).encode()
+        self.send_response(400)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        data = json.dumps({"data": [{"id": "qwen-local"}]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        StrictResponses.seen.append(body)
+        if not body.get("model"):
+            return self._error("missing required field: model", "model")
+        if "model_options" in body:
+            return self._error("unknown parameter: model_options", "model_options")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for e in ({"type": "response.created", "response": {"id": "resp_9"}},
+                  {"type": "response.output_text.delta", "delta": "Gern."},
+                  {"type": "response.completed", "response": {"id": "resp_9"}}):
+            self.wfile.write(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n".encode())
+
+
+@pytest.fixture
+def strict_server():
+    StrictResponses.seen = []
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), StrictResponses)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_port}/v1"
+    srv.shutdown()
+
+
+def test_a_service_that_wants_a_model_gets_its_own_when_none_is_set(strict_server):
+    """The connection test passes without a model name (it takes the
+    server's); asking must work the same instead of failing with 400."""
+    pieces = list(bot.BotClient(strict_server, "", "", "").stream(bot.build_messages("Hallo?")))
+    assert "".join(p for p in pieces if isinstance(p, str)) == "Gern."
+    assert StrictResponses.seen[-1]["model"] == "qwen-local"
+
+
+def test_a_refused_thinking_field_does_not_cost_the_kept_conversation(strict_server):
+    """A service that does not know model_options still carries the
+    conversation on (previous_response_id), with only the new question."""
+    msgs = bot.build_messages("Bereite die Mail vor", None) + [
+        {"role": "assistant", "content": "Liegt bereit."}, {"role": "user", "content": "Sende sie."}]
+    client = bot.BotClient(strict_server, "", "qwen-local", "low")
+    pieces = list(client.stream(msgs, previous="resp_8"))
+    assert "".join(p for p in pieces if isinstance(p, str)) == "Gern."
+    last = StrictResponses.seen[-1]
+    assert last["previous_response_id"] == "resp_8" and len(last["input"]) == 1
+    assert "model_options" not in last and last["reasoning"] == {"effort": "low"}

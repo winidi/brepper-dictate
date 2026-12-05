@@ -148,8 +148,11 @@ class PiClient:
         try:
             if self._cancelled:
                 raise RuntimeError("Stopped.")
-            proc.stdin.write(json.dumps(record) + "\n")
-            proc.stdin.flush()
+            try:
+                proc.stdin.write(json.dumps(record) + "\n")
+                proc.stdin.flush()
+            except OSError:
+                pass            # Pi ended before it read the question: its own words say why (_read)
             yield from self._read(proc, errors)
             self.response_id = session
         finally:
@@ -208,7 +211,10 @@ class PiClient:
         if failure and not got_text:
             raise RuntimeError(failure[:300])
         if not settled and not got_text:
-            proc.stdin.close()
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
             proc.wait()
             errors.seek(0)
             err = (errors.read() or "").strip()

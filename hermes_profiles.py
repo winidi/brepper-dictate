@@ -21,13 +21,14 @@ import json
 import os
 import re
 import secrets
-import shutil
 import subprocess
 from pathlib import Path
 from typing import List, Optional
 from urllib.parse import urlparse
 
-HERMES_HOME = Path(os.environ.get("HERMES_HOME") or Path.home() / ".hermes")
+import agent_finder
+
+HERMES_HOME = agent_finder.hermes_home()     # %LOCALAPPDATA%\hermes on Windows, ~/.hermes elsewhere
 DEFAULT_BASE = "http://127.0.0.1:8642"
 _NAME = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 # Tools that stay inside the profile: web search and reading web pages
@@ -47,11 +48,7 @@ class HermesError(Exception):
 
 def program() -> str:
     """The hermes program, or ""."""
-    found = shutil.which("hermes")
-    if found:
-        return found
-    guess = Path.home() / ".local" / "bin" / "hermes"
-    return str(guess) if guess.is_file() and os.access(guess, os.X_OK) else ""
+    return agent_finder.hermes_program()
 
 
 def _hermes(args, home: Path, timeout: float = 60) -> str:
@@ -61,7 +58,8 @@ def _hermes(args, home: Path, timeout: float = 60) -> str:
     env = dict(os.environ, HERMES_HOME=str(home))
     try:
         done = subprocess.run([prog, *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
-                              timeout=timeout, env=env, stdin=subprocess.DEVNULL)
+                              timeout=timeout, env=env, stdin=subprocess.DEVNULL,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.TimeoutExpired) as e:
         raise HermesError(f"hermes did not answer: {e}")
     if done.returncode != 0:
@@ -149,16 +147,9 @@ def profiles(home: Path = HERMES_HOME) -> List[str]:
 
 
 def api_key(profile: str, home: Path = HERMES_HOME) -> str:
-    """The profile's API_SERVER_KEY from its .env, or ""."""
-    try:
-        text = (Path(home) / "profiles" / profile / ".env").read_text(encoding="utf-8")
-    except OSError:
-        return ""
-    for line in text.splitlines():
-        line = line.strip()
-        if line.startswith("API_SERVER_KEY="):
-            return line.split("=", 1)[1].strip().strip("\"'")
-    return ""
+    """The profile's API_SERVER_KEY from its .env, or "" (read like Hermes'
+    own .env: a BOM, "export", an unreadable file)."""
+    return agent_finder.hermes_env("API_SERVER_KEY", Path(home) / "profiles" / profile)
 
 
 def base_of(bot_url: str) -> str:

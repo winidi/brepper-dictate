@@ -154,8 +154,7 @@ def test_step2_errors_say_what_to_do(qapp, tmp_path, monkeypatch, code, expected
 
 def test_remove_phone(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(phone_dialog.ts, "status", lambda: READY)
-    monkeypatch.setattr(phone_dialog.QMessageBox, "question",
-                        staticmethod(lambda *a, **k: phone_dialog.QMessageBox.StandardButton.Yes))
+    monkeypatch.setattr(phone_dialog.theme, "ask", lambda *a, **k: phone_dialog.QMessageBox.StandardButton.Yes)
     acc = ready_access(tmp_path)
     old = acc.store.add("Altes Handy", kind="phone")
     acc.store.touch(old)

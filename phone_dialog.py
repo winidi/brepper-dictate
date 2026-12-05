@@ -521,7 +521,7 @@ class PhoneDialog(QDialog):
         self.ensure_access()
 
     def _net_leave(self):
-        answer = QMessageBox.question(self, tr("Leave network"), tr(
+        answer = theme.ask(self, tr("Leave network"), tr(
             "Remove this PC from the network? Phones can no longer reach it until you connect again."))
         if answer != QMessageBox.StandardButton.Yes:
             return
@@ -1406,7 +1406,7 @@ class PhoneDialog(QDialog):
         try:
             self.access.store.set_store_dictations(token, value)
         except Exception as e:
-            QMessageBox.warning(self, tr("Keep dictations on this PC:"), str(e))
+            theme.warn(self, tr("Keep dictations on this PC:"), str(e))
         QTimer.singleShot(0, self.refresh_list)
 
     def refresh_list(self):
@@ -1482,11 +1482,11 @@ class PhoneDialog(QDialog):
 
     def _person_bot(self, name):
         """Which bot answers this person (server/people.py)."""
-        person_bot.PersonBotDialog(name, self.access.cfg, self.people, self).exec()
+        theme.run_modal(person_bot.PersonBotDialog(name, self.access.cfg, self.people, self))
         self.refresh_list()
 
     def _remove(self, name):
-        answer = QMessageBox.question(
+        answer = theme.ask(
             self, tr("Remove device"),
             tr("Remove \"{name}\"? It can no longer dictate through this PC.", name=name))
         if answer != QMessageBox.StandardButton.Yes:
@@ -1495,7 +1495,7 @@ class PhoneDialog(QDialog):
             self.access.remove(name)
             self.people.remove(name)
         except Exception as e:
-            QMessageBox.warning(self, tr("Remove device"), str(e))
+            theme.warn(self, tr("Remove device"), str(e))
         gone = bool(self._token) and not any(e.get("token") == self._token for e in self.access.store.entries())
         self.refresh_list()
         if gone and self.access.on:

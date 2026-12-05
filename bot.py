@@ -125,7 +125,8 @@ class BotClient:
     def __init__(self, url: str, key: str = "", model: str = "", reasoning: str = ""):
         self.url = url.strip().rstrip("/")
         self.key = key.strip()
-        self.model = model.strip()
+        # No model set: the one this service asked for before (_server_model).
+        self.model = model.strip() or self._learned_models.get(self.url, "")
         self.reasoning = reasoning if reasoning in REASONING_LEVELS else ""
         # The Responses API's id of the answer just streamed; the next turn
         # passes it as previous_response_id (stream(previous=...)).
@@ -164,6 +165,55 @@ class BotClient:
 
     # Bot addresses that answered /responses with "not here": they get /chat/completions.
     _no_responses: set = set()
+    # Bot addresses that refused a question without a model: the model they list.
+    _learned_models: dict = {}
+    # The fields a service may refuse, per path: asked again without them.
+    _OPTIONAL = {"/responses": ("model_options", "reasoning"),
+                 "/chat/completions": ("model_options", "reasoning_effort")}
+
+    def _server_model(self, timeout) -> str:
+        """The service's first model, for a service that refuses a question
+        without one (NInfer, vLLM, OpenAI) while the setting is empty: the
+        connection test passes there, as it takes that model too."""
+        try:
+            r = requests.get(self.url + "/models", headers=self._headers(),
+                             timeout=timeout[0] if isinstance(timeout, tuple) else timeout)
+            r.raise_for_status()
+            names = [str(m.get("id")) for m in r.json().get("data") or [] if isinstance(m, dict) and m.get("id")]
+        except Exception as e:  # noqa: BLE001 — no list: the service's own error stays
+            core.log.info("no model list at %s: %s", self.url, e)
+            return ""
+        if names:
+            self._learned_models[self.url] = names[0]
+        return names[0] if names else ""
+
+    def _send(self, path, body, timeout, whole=None):
+        """POST body, and once more for each thing the service refuses: a
+        field it names (or, unnamed, the optional ones in turn) goes, a model
+        it wants is its own, and a kept conversation it does not know
+        (previous_response_id) becomes the whole one (whole)."""
+        r = self._post(path, body, timeout)
+        optional = self._OPTIONAL[path]
+        for _ in range(6):
+            code = r.status_code
+            if code not in (400, 404, 409, 422):
+                break
+            detail = server_error_text(r).lower() if code in (400, 422) else ""
+            named = [f for f in optional if f in body and f in detail]
+            if named:
+                del body[named[0]]
+            elif code in (400, 422) and not body.get("model") and "model" in detail and self._server_model(timeout):
+                body["model"] = self.model = self._learned_models[self.url]
+            elif "previous_response_id" in body:
+                del body["previous_response_id"]       # gone or not known: the whole conversation instead
+                body["input"] = whole
+            elif code in (400, 422) and any(f in body for f in optional):
+                del body[next(f for f in optional if f in body)]
+            else:
+                break
+            r.close()
+            r = self._post(path, body, timeout)
+        return r
 
     def stream(self, messages, timeout=(5, 180), previous: str = "") -> Iterator:
         """Pieces of the answer (str) as they arrive, a Progress for each step
@@ -214,18 +264,7 @@ class BotClient:
         if self.reasoning:
             body["model_options"] = {"reasoning_effort": self.reasoning}
             body["reasoning"] = {"effort": self.reasoning}
-        r = self._post("/responses", body, timeout)
-        if "previous_response_id" in body and r.status_code in (400, 404, 409, 422):
-            r.close()                           # gone or not known: the whole conversation instead
-            del body["previous_response_id"]
-            body["input"] = items
-            r = self._post("/responses", body, timeout)
-        for field in ("model_options", "reasoning"):
-            if r.status_code not in (400, 422) or field not in body:
-                break
-            r.close()
-            del body[field]
-            r = self._post("/responses", body, timeout)
+        r = self._send("/responses", body, timeout, whole=items)
         with r:
             if r.status_code in (404, 405, 501):
                 raise _NoResponses()            # nothing has been yielded yet
@@ -297,15 +336,9 @@ class BotClient:
             # Hermes reads model_options, OpenAI-style services reasoning_effort.
             body["model_options"] = {"reasoning_effort": self.reasoning}
             body["reasoning_effort"] = self.reasoning
-        r = self._post("/chat/completions", body, timeout)
         # A service that refuses a field it does not know gets the question
         # again without it: first without Hermes' field, then without both.
-        for field in ("model_options", "reasoning_effort"):
-            if r.status_code not in (400, 422) or field not in body:
-                break
-            r.close()
-            del body[field]
-            r = self._post("/chat/completions", body, timeout)
+        r = self._send("/chat/completions", body, timeout)
         with r:
             if r.status_code >= 400:
                 r.brepper_detail = server_error_text(r)     # read now: the stream closes with the error

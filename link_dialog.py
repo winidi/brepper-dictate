@@ -221,7 +221,7 @@ class LinkDialog(QDialog):
         self.accept()
 
     def _unlink(self):
-        answer = QMessageBox.question(self, tr("Stop using it"), tr(
+        answer = theme.ask(self, tr("Stop using it"), tr(
             "Stop using the workstation? Speech recognition, written text and the bot go back to this "
             "computer's own settings."))
         if answer != QMessageBox.StandardButton.Yes:

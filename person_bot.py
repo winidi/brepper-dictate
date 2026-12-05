@@ -11,8 +11,8 @@ import re
 import threading
 
 from PyQt6.QtCore import QObject, Qt, pyqtSignal
-from PyQt6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QDialog, QFormLayout, QHBoxLayout,
-                             QInputDialog, QLabel, QLineEdit, QRadioButton, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QButtonGroup, QComboBox, QDialog, QFormLayout, QHBoxLayout,
+                             QLabel, QLineEdit, QRadioButton, QVBoxLayout, QWidget)
 
 import hermes_profiles
 import theme
@@ -35,6 +35,7 @@ def summary(entry: dict) -> str:
 
 class _Signals(QObject):
     tested = pyqtSignal(str, bool)
+    ran = pyqtSignal(object, object, object)     # what comes next, the result, the error (_bg)
 
 
 def test_connection(url: str, key: str, timeout: float = 8.0) -> tuple:
@@ -63,7 +64,9 @@ class PersonBotDialog(QDialog):
         self.setMinimumWidth(560)
         self._sig = _Signals()
         self._sig.tested.connect(self._on_tested)
+        self._sig.ran.connect(self._on_ran)
         self._closed = False
+        self._busy = False
 
         v = QVBoxLayout(self)
         v.setContentsMargins(20, 18, 20, 14)
@@ -150,7 +153,7 @@ class PersonBotDialog(QDialog):
         bottom.addWidget(self.test_btn)
         bottom.addStretch()
         bottom.addWidget(_button(tr("Cancel"), self.reject))
-        save = _button(tr("Save"), self._save)
+        self.save_btn = save = _button(tr("Save"), self._save)
         save.setDefault(True)
         bottom.addWidget(save)
         v.addLayout(bottom)
@@ -192,9 +195,38 @@ class PersonBotDialog(QDialog):
         choice = self.group.checkedId()
         self.hermes_box.setEnabled(choice == CHOICE_HERMES)
         self.own_box.setEnabled(choice == CHOICE_OWN)
-        self.test_btn.setEnabled(choice in (CHOICE_HERMES, CHOICE_OWN))
+        self.test_btn.setEnabled(choice in (CHOICE_HERMES, CHOICE_OWN) and not self._busy)
         self.status.setText("")
         self.lock_btn.hide()
+
+    def _bg(self, text, work, then):
+        """work() in a thread: it starts the hermes program, a few seconds
+        each time, and the window would freeze meanwhile. then(result, error)
+        runs here afterwards; until then the window says text and its buttons
+        wait."""
+        self._set_busy(True)
+        self.status.setStyleSheet("")
+        self.status.setText(text)
+
+        def run():
+            try:
+                out, err = work(), None
+            except Exception as e:  # noqa: BLE001 — shown in the window
+                out, err = None, e
+            self._sig.ran.emit(then, out, err)
+        threading.Thread(target=run, name="person-bot-hermes", daemon=True).start()
+
+    def _on_ran(self, then, out, err):
+        if self._closed:
+            return
+        self._set_busy(False)
+        then(out, err)
+
+    def _set_busy(self, on):
+        self._busy = on
+        for w in (self.save_btn, self.lock_btn, self.new_btn):
+            w.setEnabled(not on)
+        self.test_btn.setEnabled(not on and self.group.checkedId() in (CHOICE_HERMES, CHOICE_OWN))
 
     def entry(self) -> dict:
         """What the chosen option stores (raises ValueError when incomplete)."""
@@ -234,64 +266,85 @@ class PersonBotDialog(QDialog):
         self.status.setStyleSheet(f"color: {theme.OK if ok else theme.WARN};")
 
     def _save(self):
+        if self._busy:
+            return
         try:
             entry = self.entry()
-            if not self._contained(entry):
-                return
+        except ValueError as err:
+            self._on_tested(str(err), False)
+            return
+        profile = self._local_profile(entry)
+        if not profile:
+            self._keep(entry)
+            return
+        # A Hermes profile on this workstation: first what it may do (hermes, in a thread).
+        self._bg(tr("Checking what the profile {profile} may do …", profile=profile),
+                 lambda: hermes_profiles.wide_tools(profile, self.home),
+                 lambda wide, err: self._checked(entry, profile, wide, err))
+
+    @staticmethod
+    def _local_profile(entry) -> str:
+        """The Hermes profile on this workstation the entry is, else ""."""
+        profile = hermes_profiles.profile_of(entry) if entry.get("bot") == people_mod.BOT_OWN else ""
+        return profile if profile and hermes_profiles.is_local(entry.get("url", "")) else ""
+
+    def _checked(self, entry, profile, wide, err):
+        """Saved only when the profile keeps to its own things; else says
+        why, and offers to lock it."""
+        if err is not None:
+            self._on_tested(tr("Brepper cannot check what the profile {profile} may do: {err}",
+                               profile=profile, err=str(err)), False)
+            return
+        if wide:
+            tools = tr("every tool") if wide == ["all"] else ", ".join(wide)
+            self._on_tested(tr("Through Brepper the profile {profile} may reach this whole computer ({tools}): "
+                               "your files and keys too. Lock it first, so it keeps to its own things.",
+                               profile=profile, tools=tools), False)
+            self._to_lock = profile
+            self.lock_btn.show()
+            return
+        self._keep(entry)
+
+    def _keep(self, entry):
+        try:
             self.store.set(self.name, entry)
         except ValueError as err:
             self._on_tested(str(err), False)
             return
         self.accept()
 
-    def _contained(self, entry) -> bool:
-        """False (and says why) when the entry is a Hermes profile on this
-        workstation that may reach beyond itself, or cannot be checked."""
-        profile = hermes_profiles.profile_of(entry) if entry.get("bot") == people_mod.BOT_OWN else ""
-        if not profile or not hermes_profiles.is_local(entry.get("url", "")):
-            return True
-        try:
-            wide = hermes_profiles.wide_tools(profile, self.home)
-        except hermes_profiles.HermesError as err:
-            self._on_tested(tr("Brepper cannot check what the profile {profile} may do: {err}",
-                               profile=profile, err=str(err)), False)
-            return False
-        if not wide:
-            return True
-        tools = tr("every tool") if wide == ["all"] else ", ".join(wide)
-        self._on_tested(tr("Through Brepper the profile {profile} may reach this whole computer ({tools}): "
-                           "your files and keys too. Lock it first, so it keeps to its own things.",
-                           profile=profile, tools=tools), False)
-        self._to_lock = profile
-        self.lock_btn.show()
-        return False
-
     def _lock(self):
-        try:
-            hermes_profiles.lock(self._to_lock, self.home)
-        except hermes_profiles.HermesError as err:
+        if self._busy or not self._to_lock:
+            return
+        profile = self._to_lock
+        self._bg(tr("Locking {profile} …", profile=profile),
+                 lambda: hermes_profiles.lock(profile, self.home),
+                 lambda _out, err: self._locked(profile, err))
+
+    def _locked(self, profile, err):
+        if err is not None:
             self._on_tested(str(err), False)
             return
         self.lock_btn.hide()
         self._on_tested(tr("Locked: through Brepper {profile} now has only web search, its own memory, "
-                           "sessions, skills and to-do list, and its own MCP servers.", profile=self._to_lock),
+                           "sessions, skills and to-do list, and its own MCP servers.", profile=profile),
                         True)
 
     def _new_profile(self):
         guess = re.sub(r"[^a-z0-9_-]", "", (self.name.split() or [""])[0].lower())
-        name, ok = QInputDialog.getText(self, tr("New Hermes profile"),
-                                        tr("Name of the profile (lowercase letters and digits):"), text=guess)
+        name, ok = theme.ask_text(self, tr("New Hermes profile"),
+                                  tr("Name of the profile (lowercase letters and digits):"), text=guess)
         name = (name or "").strip().lower()
-        if not ok or not name:
+        if not ok or not name or self._busy:
             return
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            hermes_profiles.create(name, self.home)
-        except hermes_profiles.HermesError as err:
+        self._bg(tr("Making the profile {profile} … this can take a minute.", profile=name),
+                 lambda: hermes_profiles.create(name, self.home),
+                 lambda _out, err: self._made(name, err))
+
+    def _made(self, name, err):
+        if err is not None:
             self._on_tested(str(err), False)
             return
-        finally:
-            QApplication.restoreOverrideCursor()
         if self.profile.findData(name) < 0:
             self.profile.addItem(name, name)
         self.profile.setCurrentIndex(self.profile.findData(name))

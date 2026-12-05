@@ -97,7 +97,7 @@ def _when(entry):
 def _read(path):
     entries = []
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8", errors="replace") as f:
             for line in f:
                 line = line.strip()
                 if not line:
@@ -164,11 +164,18 @@ def add(cfg, entry, path=None, now=None):
     with _lock:
         path.parent.mkdir(parents=True, exist_ok=True)
         new = not path.exists()
+        cut = False                   # the last line was cut short (a crash): the new one starts its own
+        if not new:
+            with open(path, "rb") as f:
+                f.seek(0, 2)
+                if f.tell():
+                    f.seek(-1, 2)
+                    cut = f.read(1) != b"\n"
         with open(path, "a", encoding="utf-8") as f:
-            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            f.write(("\n" if cut else "") + json.dumps(entry, ensure_ascii=False) + "\n")
         if new:
             _private(path)
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8", errors="replace") as f:
             first = f.readline()
         try:
             oldest = json.loads(first)

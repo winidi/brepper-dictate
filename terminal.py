@@ -66,11 +66,9 @@ def is_here(bot_url: str) -> bool:
 
 
 def hermes_program() -> str:
-    found = shutil.which("hermes")
-    if found:
-        return found
-    guess = Path.home() / ".local" / "bin" / "hermes"
-    return str(guess) if guess.is_file() and os.access(guess, os.X_OK) else ""
+    """hermes on this computer, also in %LOCALAPPDATA%\\hermes\\bin on Windows."""
+    import agent_finder
+    return agent_finder.hermes_program()
 
 
 def _clean_env() -> dict:
@@ -93,15 +91,16 @@ _LINUX = (("gnome-terminal", ["--"]), ("konsole", ["-e"]), ("xfce4-terminal", ["
           ("wezterm", ["start", "--"]), ("x-terminal-emulator", ["-e"]), ("xterm", ["-e"]))
 
 
-def launch_args(argv: list, cwd: str, platform: str = sys.platform, which=shutil.which) -> Optional[list]:
+def launch_args(argv: list, cwd: str, platform: str = "", which=shutil.which) -> Optional[list]:
     """The command that opens a terminal window running argv in cwd, or None
     when no terminal is found."""
+    platform = platform or sys.platform
     if platform == "win32":
-        # In a console of its own (CREATE_NEW_CONSOLE). An npm program is a
-        # .cmd, which needs cmd; "call" keeps a quoted path with spaces whole.
-        if argv and argv[0].lower().endswith((".cmd", ".bat")):
-            return ["cmd", "/k", "call"] + list(argv)
-        return list(argv)
+        # In a console of its own (CREATE_NEW_CONSOLE), through cmd /k: the
+        # window stays when the program ends, so an error stays readable
+        # instead of the window closing at once. An npm program is a .cmd,
+        # which needs cmd anyway; "call" keeps a quoted path with spaces whole.
+        return ["cmd", "/k", "call"] + list(argv)
     if platform == "darwin":
         line = "cd " + shlex.quote(cwd) + " && " + shlex.join(argv)
         script = 'tell application "Terminal" to do script "{}"'.format(line.replace("\\", "\\\\").replace('"', '\\"'))
@@ -120,10 +119,20 @@ def open_terminal(argv: list, cwd: str) -> bool:
     args = launch_args(argv, cwd)
     if args is None:
         return False
-    flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0) if sys.platform == "win32" else 0
+    if sys.platform == "win32":
+        # No stdin/stdout/stderr of our own: given any, Windows hands the new
+        # console's program those (here: nothing) instead of the console, and
+        # claude or pi, without keyboard or screen, ended at once.
+        std = {}
+        flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
+    else:
+        # The terminal window gives the program its own; Brepper's stay out.
+        std = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+        flags = 0
     try:
-        subprocess.Popen(args, cwd=cwd, env=_clean_env(), creationflags=flags, stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=sys.platform != "win32")
+        os.makedirs(cwd, exist_ok=True)     # the session's folder, gone when the cache was cleared
+        subprocess.Popen(args, cwd=cwd, env=_clean_env(), creationflags=flags,
+                         start_new_session=sys.platform != "win32", **std)
     except OSError:
         return False
     return True

@@ -379,11 +379,15 @@ def download_windows_installer(progress: Optional[Callable[[int, int], None]] = 
 def windows_signature(path: Path, timeout: float = 30.0):
     """(valid, signer subject) of an .exe, from Windows' own Authenticode check."""
     lit = str(path).replace("'", "''")
-    cmd = (f"$s = Get-AuthenticodeSignature -LiteralPath '{lit}'; "
+    # UTF-8 both ways: PowerShell otherwise answers in the OEM code page, and a
+    # German error ("ü" is 0x81 there) did not decode at all.
+    cmd = ("[Console]::OutputEncoding = [Text.Encoding]::UTF8; "
+           f"$s = Get-AuthenticodeSignature -LiteralPath '{lit}'; "
            "Write-Output ($s.Status.ToString() + '|' + $s.SignerCertificate.Subject)")
     try:
         p = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd],
-                           capture_output=True, text=True, timeout=timeout, creationflags=_NO_WINDOW)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=timeout, creationflags=_NO_WINDOW)
     except (OSError, subprocess.SubprocessError) as e:
         return False, str(e)
     status_, _, subject = (p.stdout or "").strip().partition("|")

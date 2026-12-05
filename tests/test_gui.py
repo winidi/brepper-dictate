@@ -260,8 +260,8 @@ def test_setting_up_a_model_source_switches_written_text_on(app, monkeypatch):
     assert dlg.values()["polish_enabled"] is True
 
     # A successful connection test switches it on, a failed one does not.
-    monkeypatch.setattr(gui.QMessageBox, "information", lambda *a: None)
-    monkeypatch.setattr(gui.QMessageBox, "warning", lambda *a: None)
+    monkeypatch.setattr(gui.theme, "inform", lambda *a: None)
+    monkeypatch.setattr(gui.theme, "warn", lambda *a: None)
     cfg = dict(core.DEFAULT_CONFIG, polish_backend="external", polish_external_url="http://127.0.0.1:8080/v1")
     dlg = gui.SettingsDialog(cfg)
     saved = []
@@ -376,8 +376,8 @@ def test_settings_keep_the_bot_and_save_it_after_a_passed_test(app, monkeypatch)
     assert (v["bot_url"], v["bot_key"], v["bot_model"]) == ("http://127.0.0.1:8642/v1", "geheim", "")
     saved = []
     dlg.bot_ready.connect(saved.append)
-    monkeypatch.setattr(gui.QMessageBox, "information", lambda *a: None)
-    monkeypatch.setattr(gui.QMessageBox, "warning", lambda *a: None)
+    monkeypatch.setattr(gui.theme, "inform", lambda *a: None)
+    monkeypatch.setattr(gui.theme, "warn", lambda *a: None)
     monkeypatch.setattr(gui.bot, "test_connection", lambda *a: (False, "down"))
     dlg.on_test_bot()
     assert saved == []
@@ -547,7 +547,7 @@ def test_checking_by_hand_asks_before_installing(window, app, monkeypatch):
     installs, infos, notes = [], [], []
     monkeypatch.setattr(window, "install_update", lambda: installs.append(True))
     monkeypatch.setattr(window, "_tell", lambda *a, **kw: notes.append(a))
-    monkeypatch.setattr(gui.QMessageBox, "information", lambda *a: infos.append(a[2]))
+    monkeypatch.setattr(gui.theme, "inform", lambda *a: infos.append(a[2]))
     monkeypatch.setattr(window, "_ask_update", lambda upd: False)         # Cancel
     window._on_update_checked(u, "", True)
     assert installs == [] and notes == [] and window.a_update.isVisible()   # still offered in the menu
@@ -2165,17 +2165,79 @@ def test_settings_say_when_ask_your_bot_waits_for_an_agent(app, monkeypatch):
 def test_the_bot_page_offers_what_runs_here(app, monkeypatch):
     import agent_finder
     monkeypatch.setattr(agent_finder, "scan", lambda timeout=1.0, home=None: {
-        "claude": "", "pi": "",
+        "claude": "", "pi": "", "hermes": "/usr/bin/hermes",
         "servers": [{"name": "Hermes", "url": "http://127.0.0.1:8642/v1", "key": "hk", "model": "hermes-agent",
-                     "ok": True}]})
+                     "ok": True},
+                    {"name": "Ollama", "url": "http://127.0.0.1:11434/v1", "key": "", "model": "", "ok": True}]})
     dlg = gui.SettingsDialog(dict(core.DEFAULT_CONFIG))
     try:
-        assert wait_for(lambda: dlg.finder_box.count() == 1, app)
+        assert wait_for(lambda: dlg.finder_box.count() == 1, app)   # Ollama; Hermes has its own part
         assert not dlg.claude_install_row.isHidden()            # Claude Code missing: its install command
-        use = [b for b in dlg.finder_box.itemAt(0).widget().findChildren(gui.QPushButton)][0]
-        use.click()
+        assert "8642" in dlg.hermes_status.text() and not dlg.hermes_use_btn.isHidden()
+        assert dlg.hermes_enable_btn.isHidden() and dlg.hermes_install_row.isHidden()
+        dlg.hermes_use_btn.click()
         assert (dlg.bot_url.text(), dlg.bot_key.text(), dlg.bot_model.text()) == (
             "http://127.0.0.1:8642/v1", "hk", "hermes-agent")
+        assert not dlg.hermes_use_btn.isEnabled()
+    finally:
+        dlg.close()
+
+
+def test_hermes_without_its_api_is_switched_on_with_one_click(app, monkeypatch):
+    import agent_finder
+    monkeypatch.setattr(agent_finder, "scan", lambda timeout=1.0, home=None: {
+        "claude": "", "pi": "", "hermes": "/usr/bin/hermes", "servers": []})
+    calls = []
+
+    def enable(progress=None, home=None, wait_s=0):
+        progress("gateway")
+        calls.append("enable")
+        return {"name": "Hermes", "url": "http://127.0.0.1:8642/v1", "key": "brepper-k" * 3,
+                "model": "hermes-agent", "ok": True}
+    monkeypatch.setattr(agent_finder, "enable_hermes", enable)
+    dlg = gui.SettingsDialog(dict(core.DEFAULT_CONFIG))
+    try:
+        assert wait_for(lambda: not dlg.hermes_enable_btn.isHidden(), app)
+        assert not dlg.hermes_manual.isHidden()                 # the same steps by hand, next to it
+        assert "API_SERVER_ENABLED" in dlg.hermes_manual_cmds.toPlainText()
+        assert dlg.bot_url.text() == ""
+        dlg.hermes_enable_btn.click()
+        assert wait_for(lambda: dlg.bot_url.text() == "http://127.0.0.1:8642/v1", app)
+        assert calls == ["enable"] and dlg.bot_key.text() == "brepper-k" * 3
+        # Written text (Email, English …) stays as it was: Hermes is offered for it, never ticked.
+        assert not dlg.bot_for_polish.isHidden() and not dlg.bot_for_polish.isChecked()
+        assert not dlg._polish_is_bot()
+        assert dlg.hermes_manual.isHidden() and dlg.hermes_enable_btn.isHidden()
+        assert "8642" in dlg.hermes_status.text()
+    finally:
+        dlg.close()
+
+
+def test_hermes_switch_on_that_fails_says_why_and_keeps_the_way_by_hand(app, monkeypatch):
+    import agent_finder
+    monkeypatch.setattr(agent_finder, "scan", lambda timeout=1.0, home=None: {
+        "claude": "", "pi": "", "hermes": "/usr/bin/hermes", "servers": []})
+
+    def enable(progress=None, home=None, wait_s=0):
+        raise agent_finder.HermesSetupError("hermes gateway install: no service manager")
+    monkeypatch.setattr(agent_finder, "enable_hermes", enable)
+    dlg = gui.SettingsDialog(dict(core.DEFAULT_CONFIG))
+    try:
+        assert wait_for(lambda: not dlg.hermes_enable_btn.isHidden(), app)
+        dlg.hermes_enable_btn.click()
+        assert wait_for(lambda: "no service manager" in dlg.hermes_status.text(), app)
+        assert not dlg.hermes_manual.isHidden() and dlg.hermes_enable_btn.isEnabled()
+        assert dlg.bot_url.text() == ""
+    finally:
+        dlg.close()
+
+
+def test_without_hermes_the_bot_page_says_how_to_install_it(app):
+    dlg = gui.SettingsDialog(dict(core.DEFAULT_CONFIG))       # conftest: nothing found here
+    try:
+        assert wait_for(lambda: not dlg.hermes_install_row.isHidden(), app)
+        assert "hermes-agent.nousresearch.com" in dlg.hermes_install_cmd.text()
+        assert dlg.hermes_enable_btn.isHidden() and dlg.hermes_use_btn.isHidden()
     finally:
         dlg.close()
 
@@ -2211,6 +2273,31 @@ def test_a_new_bot_also_writes_the_text_of_the_circle(app):
         assert not dlg.bot_for_polish.isChecked() and not dlg.pl_enabled.isChecked()
     finally:
         dlg.close()
+
+
+def test_unticking_the_bot_for_written_text_holds_when_saved(app):
+    """What Save (and Finish of the set-up) keeps, not only what the box
+    shows: unticked, or the bot address removed, written text stays off and
+    on its own source."""
+    for url, tick, then in (("http://127.0.0.1:8642/v1", True, "untick"),       # Hermes: ticked by hand
+                            ("http://127.0.0.1:1234/v1", False, "untick"),      # a model server: ticked by itself
+                            ("http://127.0.0.1:1234/v1", False, "clear")):      # the address removed again
+        dlg = gui.SettingsDialog(dict(core.DEFAULT_CONFIG))
+        try:
+            dlg.bot_url.setText(url)
+            if tick:
+                dlg.bot_for_polish.click()
+            assert dlg.bot_for_polish.isChecked() and dlg.pl_enabled.isChecked()
+            if then == "untick":
+                dlg.bot_for_polish.click()
+            else:
+                dlg.bot_url.setText("")
+            saved = dlg.values()
+            assert saved["polish_enabled"] is False, (url, then)
+            assert saved["polish_backend"] == "builtin"
+            assert saved["polish_external_url"] == core.DEFAULT_CONFIG["polish_external_url"]
+        finally:
+            dlg.close()
 
 
 def test_hermes_is_offered_for_written_text_but_not_ticked(app):
@@ -2268,3 +2355,126 @@ def test_qt_warnings_and_thread_errors_reach_the_log(app, monkeypatch):
         assert errors == ["error in thread ask-bot"]
     finally:
         qInstallMessageHandler(None)
+
+
+def test_hermes_on_its_own_port_is_not_ticked_for_written_text(app, monkeypatch):
+    import agent_finder
+    monkeypatch.setattr(agent_finder, "hermes_url", lambda home=None: "http://127.0.0.1:8650/v1")
+    dlg = gui.SettingsDialog(dict(core.DEFAULT_CONFIG))
+    try:
+        dlg.bot_url.setText("http://127.0.0.1:8650/v1")
+        assert not dlg.bot_for_polish.isHidden() and not dlg.bot_for_polish.isChecked()
+        dlg.bot_url.setText("http://127.0.0.1:11434/v1")       # a plain model server: ticked
+        assert dlg.bot_for_polish.isChecked()
+    finally:
+        dlg.close()
+
+
+def test_an_answer_window_stays_movable_while_the_settings_are_open(window, app):
+    """The settings block only the main window: an answer open meanwhile is
+    not blocked by them, so it can still be dragged and asked a follow-up;
+    asking for the settings a second time shows the open ones instead."""
+    import answer
+    from PyQt6.QtCore import QEvent, QObject
+
+    class Watch(QObject):
+        blocked = []
+
+        def eventFilter(self, obj, event):
+            if event.type() == QEvent.Type.WindowBlocked:
+                self.blocked.append(obj)
+            return False
+    win = answer.AnswerWindow()
+    win.show_at(gui.QPoint(200, 200), "Wie spät ist es?")
+    watch = Watch()
+    win.installEventFilter(watch)
+    app.processEvents()
+    seen = {}
+
+    def inside():
+        dlg = window._settings_dlg
+        window.open_settings()                    # e.g. the tray menu: no second dialog
+        seen["same"] = window._settings_dlg is dlg
+        seen["answer blocked"] = bool(watch.blocked)
+        dlg.reject()
+    gui.QTimer.singleShot(50, inside)
+    try:
+        window.open_settings()
+        assert seen["same"] and not seen["answer blocked"]
+        assert window._settings_dlg is None
+    finally:
+        win.close()
+
+
+def test_a_message_does_not_block_the_answer_windows(window, app):
+    """theme.inform/ask (e.g. the result of "Test connection") block only the
+    window they belong to: an open answer stays movable meanwhile."""
+    import answer
+    from PyQt6.QtCore import QEvent, QObject
+
+    class Watch(QObject):
+        blocked = []
+
+        def eventFilter(self, obj, event):
+            if event.type() == QEvent.Type.WindowBlocked:
+                self.blocked.append(obj)
+            return False
+    win = answer.AnswerWindow()
+    win.show_at(gui.QPoint(200, 200), "Wie spät ist es?")
+    watch = Watch()
+    win.installEventFilter(watch)
+    app.processEvents()
+    seen = {}
+
+    def answer_it():
+        box = gui.QApplication.activeModalWidget()
+        seen["box"] = box is not None
+        seen["answer blocked"] = bool(watch.blocked)
+        if box is not None:
+            box.button(gui.QMessageBox.StandardButton.Yes).click()
+    gui.QTimer.singleShot(50, answer_it)
+    try:
+        chosen = gui.theme.ask(window, "Brepper", "Ja?")
+        assert seen == {"box": True, "answer blocked": False}
+        assert chosen == gui.QMessageBox.StandardButton.Yes
+    finally:
+        win.close()
+
+
+def test_settings_and_workstation_never_open_together(window, app, monkeypatch):
+    """Both block only the main window: the tray could open one while the
+    other is open, and one Save would undo the other. The open one comes
+    to the front instead."""
+    import link_dialog
+    made = []
+    real = link_dialog.LinkDialog.__init__
+
+    def counting(self, *a, **k):
+        made.append(1)
+        real(self, *a, **k)
+    monkeypatch.setattr(link_dialog.LinkDialog, "__init__", counting)
+    seen = {}
+
+    def inside():
+        window.open_link()                     # e.g. from the tray, while the settings are open
+        seen["links"] = len(made)
+        window._settings_dlg.reject()
+    gui.QTimer.singleShot(50, inside)
+    window.open_settings()
+    assert seen == {"links": 0}
+
+
+def test_saving_unchanged_instructions_keeps_following_the_defaults(app):
+    """Save with the built-in instructions untouched stores "the defaults",
+    not a copy that a later Brepper could no longer improve."""
+    import polish
+    dlg = gui.SettingsDialog(dict(core.DEFAULT_CONFIG))
+    try:
+        v = dlg.values()
+        assert v["polish_profiles"] is None and v["polish_default_instructions"] == ""
+        dlg.pl_profiles_edit.setPlainText(dlg.pl_profiles_edit.toPlainText() + "\nslack = Short and casual.")
+        v = dlg.values()
+        assert {"match": "slack", "instructions": "Short and casual."} in v["polish_profiles"]
+        assert len(v["polish_profiles"]) == len(polish.DEFAULT_PROFILES) + 1
+    finally:
+        dlg.close()

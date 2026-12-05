@@ -32,7 +32,7 @@ import math
 import re
 import threading
 
-from PyQt6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, Qt, QTimer, QUrl, QVariantAnimation, pyqtSignal
+from PyQt6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QSize, Qt, QTimer, QUrl, QVariantAnimation, pyqtSignal
 from PyQt6.QtGui import (QColor, QDesktopServices, QImage, QPainter, QPen, QFontDatabase, QGuiApplication, QTextBlockFormat,
                          QTextCharFormat, QTextCursor, QTextDocument, QTextDocumentFragment,
                          QTextFrameFormat, QTextLayout, QTextLength, QTextTableFormat)
@@ -319,7 +319,7 @@ class Grip(QSizeGrip):
         self.setToolTip(tr("Drag to make the window bigger or smaller."))
 
     def mousePressEvent(self, event):
-        self.win._start_sizing()
+        self.win._sizing_from = QSize(self.win.size())   # sized by hand once the size really changes
         super().mousePressEvent(event)
 
     def paintEvent(self, event):
@@ -411,6 +411,8 @@ class AnswerWindow(QWidget):
         self._drag = None         # pointer offset while dragged by hand
         self._sized = False       # resized by the user: keeps that size, the answer scrolls
         self._resize = None       # (edges, geometry, pointer) while resized by hand
+        self._sizing_from = None  # the size when a press at the border began: a click alone is no resize
+        self._fitting = False     # the window sizes itself (_fit): not the user's resize
         self.gone = False         # closed: a worker still streaming stops (read from its thread)
 
         self.card = QFrame()
@@ -1258,7 +1260,7 @@ class AnswerWindow(QWidget):
             return
         import email_edit
         dlg = email_edit.EmailEditDialog(self._edits[n], self)
-        if dlg.exec() == QDialog.DialogCode.Accepted and not self.busy():
+        if theme.run_modal(dlg) == QDialog.DialogCode.Accepted and not self.busy():
             self.follow_up_requested.emit(dlg.request())
 
     def _fit(self):
@@ -1290,8 +1292,16 @@ class AnswerWindow(QWidget):
             if capped:
                 self.view.setFixedHeight(max(want - (h - top), 24))
             self.view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.resize(self.width(), min(self._wanted_height(), self._max_height()))
+        self._resize_self(min(self._wanted_height(), self._max_height()))
         self._place()
+
+    def _resize_self(self, height):
+        """The window's own new height (not the user's resize, see resizeEvent)."""
+        self._fitting = True
+        try:
+            self.resize(self.width(), height)
+        finally:
+            self._fitting = False
 
     def _check_fit(self):
         """After the answer: if any of it is still below the edge while the
@@ -1303,7 +1313,7 @@ class AnswerWindow(QWidget):
         bar = self.view.verticalScrollBar()
         if not self._sized and not self.view.isHidden() and bar.maximum() > 0 and self.height() < self._max_height():
             self.view.setFixedHeight(self.view.height() + bar.maximum())
-            self.resize(self.width(), min(self._wanted_height(), self._max_height()))
+            self._resize_self(min(self._wanted_height(), self._max_height()))
             self._place()
         if self._stick:
             self._move_bar(bar.maximum())
@@ -1415,6 +1425,12 @@ class AnswerWindow(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        # A press at the border became a resize (the window system's or the
+        # corner grip's): from now on the window keeps the user's size. A
+        # click there alone (to focus or move the window) changes nothing.
+        if (self._sizing_from is not None and not self._sized and not self._fitting
+                and event.size() != self._sizing_from):
+            self._start_sizing()
         self.grip.move(self.width() - MARGIN - self.grip.width() - 2, self.height() - MARGIN - self.grip.height() - 2)
         self.grip.raise_()
 
@@ -1424,9 +1440,9 @@ class AnswerWindow(QWidget):
         edges = self._edges_at(event.position().toPoint())
         handle = self.windowHandle()
         if edges != Qt.Edge(0):
-            self._start_sizing()
+            self._sizing_from = QSize(self.size())
             if handle is not None and handle.startSystemResize(edges):
-                return                   # the window system resizes it
+                return                   # the window system resizes it (resizeEvent)
             self._resize = (edges, self.geometry(), event.globalPosition().toPoint())
             return
         self._moved = True
@@ -1447,6 +1463,8 @@ class AnswerWindow(QWidget):
                 top = min(top + d.y(), bottom - MIN_HEIGHT)
             if edges & Qt.Edge.BottomEdge:
                 bottom = max(bottom + d.y(), top + MIN_HEIGHT)
+            if not self._sized and d.manhattanLength() > 0:
+                self._start_sizing()
             self.setGeometry(left, top, right - left + 1, bottom - top + 1)
         elif self._drag is not None:
             self.move(event.globalPosition().toPoint() - self._drag)

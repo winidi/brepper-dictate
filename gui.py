@@ -924,6 +924,7 @@ class SettingsDialog(QDialog):
         f = QFormLayout()
         f.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self._build_agent_finder(f)
+        self._build_hermes_part(f)
         self._section(f, tr("Connection"))
         self.bot_url = QLineEdit(self.cfg.get("bot_url") or "")
         self.bot_url.setPlaceholderText("http://127.0.0.1:8642/v1")
@@ -950,6 +951,7 @@ class SettingsDialog(QDialog):
             "Hermes is an agent: written text through it is slower than through a plain model server."))
         self._bot_polish_touched = False
         self._bot_polish_linked = False
+        self._polish_before_bot = None    # written text's own source while it is linked to the bot
         self.bot_for_polish.clicked.connect(self._bot_polish_clicked)
         f.addRow(self.bot_for_polish)
         self._sync_bot_polish()                  # as saved: shown, ticked only if it already is so
@@ -1130,7 +1132,12 @@ class SettingsDialog(QDialog):
             self.finder_box.addWidget(self._found_row(
                 tr("{name} is installed.", name=name),
                 tr("Use it") if not box.isChecked() else "", lambda b=box: b.setChecked(True)))
+        hermes = None
         for srv in found.get("servers") or []:
+            if srv.get("name") == "Hermes":
+                hermes = srv
+                rows += 1
+                continue
             rows += 1
             if not srv.get("ok"):
                 text = tr("{name} runs at {url}, but wants a key: enter it below.", name=srv["name"], url=srv["url"])
@@ -1140,8 +1147,165 @@ class SettingsDialog(QDialog):
             self.finder_box.addWidget(self._found_row(
                 text, "" if in_use else tr("Use it"), lambda s=srv: self._use_server(s)))
         self.claude_install_row.setVisible(not found.get("claude"))
+        self._show_hermes(found.get("hermes") or "", hermes)
+        if found.get("hermes") and not hermes:
+            rows += 1
         self.finder_status.setText(tr("Found here:") if rows else tr(
             "No agent found on this computer. Enter one below, or install Claude Code."))
+
+    # ------------------------------------------------------------------ Hermes here
+    def _build_hermes_part(self, f):
+        """Hermes, like Claude Code and Pi: "Use it" when its API answers, one
+        click to switch the API on when only Hermes is there (with the same
+        steps by hand next to it), or how to install Hermes."""
+        import agent_finder
+        self._section(f, tr("Hermes on this computer"))
+        self._hermes_server = None
+        self._hermes_job = None
+        self.hermes_status = self._note(tr("Looking for Hermes…"), muted=False)
+        f.addRow(self.hermes_status)
+        buttons = QWidget()
+        bh = QHBoxLayout(buttons)
+        bh.setContentsMargins(0, 0, 0, 0)
+        self.hermes_use_btn = QPushButton(tr("Use it"))
+        self.hermes_use_btn.clicked.connect(self._use_hermes)
+        bh.addWidget(self.hermes_use_btn)
+        self.hermes_enable_btn = QPushButton(tr("Switch on for Brepper"))
+        self.hermes_enable_btn.setToolTip(tr(
+            "Runs Hermes' own commands: keeps its API key or makes one, sets API_SERVER_ENABLED,\n"
+            "installs its gateway to start at login and restarts it. Brepper then enters the\n"
+            "address and the key below."))
+        self.hermes_enable_btn.clicked.connect(self._enable_hermes)
+        bh.addWidget(self.hermes_enable_btn)
+        bh.addStretch()
+        f.addRow(buttons)
+        # The same steps by hand.
+        self.hermes_manual = QWidget()
+        mv = QVBoxLayout(self.hermes_manual)
+        mv.setContentsMargins(0, 0, 0, 0)
+        mv.addWidget(self._note(tr(
+            "Or by hand ({shell}), with a key of your own of 16 characters or more. Then click "
+            "Look again: Brepper enters the address {url} and the key by itself.",
+            shell=agent_finder.claude_install_shell(), url=agent_finder.HERMES_URL_DEFAULT)))
+        line = QHBoxLayout()
+        self.hermes_manual_cmds = QPlainTextEdit(
+            "hermes config set API_SERVER_ENABLED true\n"
+            "hermes config set API_SERVER_KEY " + tr("<your-key>") + "\n"
+            "hermes gateway install\n"
+            "hermes gateway restart")
+        self.hermes_manual_cmds.setReadOnly(True)
+        self.hermes_manual_cmds.setFixedHeight(112)
+        self.hermes_manual_cmds.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        line.addWidget(self.hermes_manual_cmds, 1)
+        copy = QPushButton(tr("Copy"))
+        copy.clicked.connect(lambda: (QApplication.clipboard().setText(self.hermes_manual_cmds.toPlainText()),
+                                      copy.setText(tr("Copied"))))
+        line.addWidget(copy, 0, Qt.AlignmentFlag.AlignTop)
+        mv.addLayout(line)
+        f.addRow(self.hermes_manual)
+        # Hermes missing: how to get it.
+        self.hermes_install_row = QWidget()
+        iv = QVBoxLayout(self.hermes_install_row)
+        iv.setContentsMargins(0, 0, 0, 0)
+        line = QHBoxLayout()
+        self.hermes_install_cmd = QLineEdit(agent_finder.hermes_install_command())
+        self.hermes_install_cmd.setReadOnly(True)
+        line.addWidget(self.hermes_install_cmd, 1)
+        copy2 = QPushButton(tr("Copy"))
+        copy2.clicked.connect(lambda: (QApplication.clipboard().setText(self.hermes_install_cmd.text()),
+                                       copy2.setText(tr("Copied"))))
+        line.addWidget(copy2)
+        iv.addLayout(line)
+        f.addRow(self.hermes_install_row)
+        for w in (self.hermes_use_btn, self.hermes_enable_btn, self.hermes_manual, self.hermes_install_row):
+            w.hide()
+        self._hermes_timer = QTimer(self)
+        self._hermes_timer.setInterval(200)
+        self._hermes_timer.timeout.connect(self._poll_hermes)
+
+    def _show_hermes(self, program, server):
+        """The Hermes part for what the look found: its API answering
+        (server), only the program, or nothing."""
+        import agent_finder
+        if self._hermes_job is not None:        # switching on: its own texts until done
+            return
+        self._hermes_server = server
+        self.hermes_use_btn.hide()
+        self.hermes_enable_btn.hide()
+        self.hermes_manual.hide()
+        self.hermes_install_row.hide()
+        if server:
+            in_use = self.bot_url.text().strip().rstrip("/") == server["url"]
+            if server.get("ok"):
+                text = tr("Hermes runs at {url}.", url=server["url"])
+            else:
+                text = tr("Hermes runs at {url}, but wants a key Brepper cannot read here: enter its "
+                          "API_SERVER_KEY below.", url=server["url"])
+            if in_use:
+                text += " " + tr("\"Ask your bot\" uses it.")
+            self.hermes_status.setText(text)
+            self.hermes_use_btn.setText(tr("In use") if in_use else tr("Use it"))
+            self.hermes_use_btn.setEnabled(not in_use)
+            self.hermes_use_btn.show()
+        elif program:
+            self.hermes_status.setText(tr(
+                "Hermes is installed, but its API for other programs is off. Brepper can switch it on: "
+                "it sets a key, turns the API on and has Hermes' gateway start at login. A gateway that "
+                "already runs (for example for Telegram) restarts once, for a few seconds."))
+            self.hermes_enable_btn.setEnabled(True)
+            self.hermes_enable_btn.show()
+            self.hermes_manual.show()
+        else:
+            self.hermes_status.setText(tr(
+                "Hermes is not installed. To use it, paste this into {shell}, then type hermes setup "
+                "there once and click Look again:", shell=agent_finder.claude_install_shell()))
+            self.hermes_install_row.show()
+
+    def _use_hermes(self):
+        if self._hermes_server:
+            self._use_server(self._hermes_server)
+            self.hermes_use_btn.setText(tr("In use"))
+            self.hermes_use_btn.setEnabled(False)
+
+    HERMES_STEPS = {"key": "Setting the key …", "api": "Switching the API on …",
+                    "gateway": "Starting Hermes' gateway …", "wait": "Waiting for Hermes to answer …"}
+
+    def _enable_hermes(self):
+        import agent_finder
+        job = {"step": "key"}
+        self._hermes_job = job
+        self.hermes_enable_btn.setEnabled(False)
+        self.hermes_status.setText(tr(self.HERMES_STEPS["key"]))
+
+        def work():
+            try:
+                job["result"] = agent_finder.enable_hermes(progress=lambda step: job.__setitem__("step", step))
+            except Exception as e:  # noqa: BLE001 — shown in the dialog
+                core.log.warning("switching Hermes' API on failed: %s", e)
+                job["error"] = str(e)
+        threading.Thread(target=work, name="hermes-api", daemon=True).start()
+        self._hermes_timer.start()
+
+    def _poll_hermes(self):
+        job = self._hermes_job
+        if job is None:
+            self._hermes_timer.stop()
+            return
+        if "result" not in job and "error" not in job:
+            self.hermes_status.setText(tr(self.HERMES_STEPS.get(job.get("step"), "Setting the key …")))
+            return
+        self._hermes_timer.stop()
+        self._hermes_job = None
+        if "result" in job:
+            srv = job["result"]
+            self._use_server(srv)
+            self._show_hermes("hermes", srv)
+            self.hermes_status.setText(tr("Hermes' API is on at {url}, and \"Ask your bot\" uses it.",
+                                          url=srv["url"]))
+        else:
+            self._show_hermes("hermes", None)
+            self.hermes_status.setText(tr("That did not work: {why}. You can do the same by hand:",
+                                          why=job["error"]))
 
     def _found_row(self, text, button, action):
         row = QWidget()
@@ -1188,9 +1352,17 @@ class SettingsDialog(QDialog):
         if self._polish_is_bot():
             self._apply_bot_polish(True)          # model and key in step with the bot
         elif default and not self._bot_polish_touched:
-            self._apply_bot_polish(not (":8642" in url or "hermes" in url.lower()))
+            self._apply_bot_polish(not self._is_hermes_url(url))
         else:
             self.bot_for_polish.setChecked(False)
+
+    @staticmethod
+    def _is_hermes_url(url) -> bool:
+        """Hermes, by its usual port, its name, or the port its own .env sets."""
+        import agent_finder
+        url = url.strip().rstrip("/")
+        return (":8642" in url or "hermes" in url.lower()
+                or url == agent_finder.hermes_url().rstrip("/"))
 
     def _polish_switched(self, on):
         if not on and self._bot_polish_linked:     # switched off on its own page: not back on
@@ -1212,6 +1384,21 @@ class SettingsDialog(QDialog):
     def _apply_bot_polish(self, on):
         """Written text through the bot's server (on), or no longer (off)."""
         was = self._polish_is_bot()
+        if on and not was:
+            # Its own source, back when the box is unticked again: otherwise
+            # Save sees a "new" source (the bot's) and switches it on again.
+            self._polish_before_bot = (self.pl_backend_box.currentData(), self.pl_ext_url.text(),
+                                       self.pl_ext_model.text(), self.pl_ext_key.text())
+        elif not on and was and self._polish_before_bot is not None:
+            backend, url, model, key = self._polish_before_bot
+            self._polish_before_bot = None
+            self.pl_backend_box.blockSignals(True)
+            self.pl_backend_box.setCurrentIndex(max(self.pl_backend_box.findData(backend), 0))
+            self.pl_backend_box.blockSignals(False)
+            for field, value in ((self.pl_ext_url, url), (self.pl_ext_model, model), (self.pl_ext_key, key)):
+                field.blockSignals(True)
+                field.setText(value)
+                field.blockSignals(False)
         self._bot_polish_linked = on
         self.bot_for_polish.setChecked(on)
         if on:
@@ -1404,7 +1591,7 @@ class SettingsDialog(QDialog):
             # Like the written-text source: a working bot is saved at once.
             self.bot_ready.emit(c)
             msg += "\n\n" + tr("Saved.")
-        (QMessageBox.information if ok else QMessageBox.warning)(self, core.APP_NAME, msg)
+        (theme.inform if ok else theme.warn)(self, core.APP_NAME, msg)
 
     # ------------------------------------------------------------------ Circle
     def _build_circle_page(self):
@@ -1658,6 +1845,13 @@ class SettingsDialog(QDialog):
         modes = list(self._modes)
         if self.cfg.get("polish_modes") is None and modes == pie.modes_for({}):
             modes = None        # still the examples: keep following them
+        # Still the built-in instructions: saved as "the defaults" (None, ""),
+        # so a later Brepper with better ones reaches this person too.
+        if profiles == [{"match": p.get("match", ""), "instructions": p.get("instructions", "")}
+                        for p in polish.DEFAULT_PROFILES]:
+            profiles = None
+        if default == polish.DEFAULT_INSTRUCTIONS:
+            default = ""
         return {
             "ui_language":     self.lang_box.currentData(),
             "polish_modes":    modes,
@@ -1689,7 +1883,7 @@ class SettingsDialog(QDialog):
             if self._switch_polish_on():
                 msg += "\n\n" + tr("Written text is now switched on and saved. Hold the hotkey to see the circle.")
             self._save_polish_source()
-        (QMessageBox.information if ok else QMessageBox.warning)(self, core.APP_NAME, msg)
+        (theme.inform if ok else theme.warn)(self, core.APP_NAME, msg)
 
     def _save_polish_source(self):
         pc = self._polish_cfg()
@@ -1754,7 +1948,7 @@ class SettingsDialog(QDialog):
         b_ext = box.addButton(tr("Use my running server"), QMessageBox.ButtonRole.AcceptRole)
         b_dl = box.addButton(tr("Download Gemma 4 ({need} GB)", need=f"{need:.1f}"), QMessageBox.ButtonRole.ActionRole)
         box.addButton(QMessageBox.StandardButton.Cancel)
-        box.exec()
+        theme.run_modal(box)
         if box.clickedButton() is b_ext:
             return "external"
         if box.clickedButton() is b_dl:
@@ -1782,7 +1976,7 @@ class SettingsDialog(QDialog):
         need = polish.download_size_mb(pc)
         free = polish.free_space_mb()
         if need:
-            ok = QMessageBox.question(
+            ok = theme.ask(
                 self, tr("Brepper Dictate — download"),
                 tr("Download about {need} GB (llama.cpp {build} for {device} and {model}) into\n"
                    "{dir}?\n\n{free} GB free on that disk.",
@@ -1939,7 +2133,7 @@ class SettingsDialog(QDialog):
     def on_test(self):
         key = self.api_key_edit.text().strip()
         if not key:
-            QMessageBox.warning(self, core.APP_NAME, tr("Enter an API key first."))
+            theme.warn(self, core.APP_NAME, tr("Enter an API key first."))
             return
         self.test_btn.setEnabled(False)
         self.test_btn.setText(tr("Testing..."))
@@ -1949,9 +2143,9 @@ class SettingsDialog(QDialog):
         self.test_btn.setEnabled(True)
         self.test_btn.setText(tr("Test API key"))
         if ok:
-            QMessageBox.information(self, core.APP_NAME, tr("API key works."))
+            theme.inform(self, core.APP_NAME, tr("API key works."))
         else:
-            QMessageBox.warning(self, core.APP_NAME, tr("API key rejected."))
+            theme.warn(self, core.APP_NAME, tr("API key rejected."))
 
     def values(self):
         # Sync current field back into the per-provider cache first, but only
@@ -2362,10 +2556,10 @@ class HistoryWindow(QWidget):
             self._refresh_talks()
 
     def _clear_talks(self):
-        ok = QMessageBox.question(self, tr("Brepper Dictate — History"),
-                                  tr("Delete all conversations with the bot on this computer?"),
-                                  QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                                  QMessageBox.StandardButton.No)
+        ok = theme.ask(self, tr("Brepper Dictate — History"),
+                       tr("Delete all conversations with the bot on this computer?"),
+                       QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                       QMessageBox.StandardButton.No)
         if ok == QMessageBox.StandardButton.Yes:
             conversations.clear()
             self._refresh_talks()
@@ -2471,9 +2665,9 @@ class HistoryWindow(QWidget):
         self.main.paste_last(refocus=True, text=e.get("text") or "")
 
     def _clear(self):
-        ok = QMessageBox.question(self, tr("Brepper Dictate — History"), tr("Delete the whole history on this computer?"),
-                                  QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                                  QMessageBox.StandardButton.No)
+        ok = theme.ask(self, tr("Brepper Dictate — History"), tr("Delete the whole history on this computer?"),
+                       QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                       QMessageBox.StandardButton.No)
         if ok == QMessageBox.StandardButton.Yes:
             history.clear()
             self.refresh()
@@ -2546,6 +2740,8 @@ class MainWindow(QMainWindow):
         # outlives the "Connect phone" window.
         self.phone = phone_link.PhoneAccess(self.cfg)
         self._phone_dlg = None
+        self._settings_dlg = None      # the settings while they are open (open_settings)
+        self._link_dlg = None          # "Use a workstation" while it is open (open_link)
         # Using a workstation (device_link.py): its network client lives as long as Dictate.
         self.link = device_link.Link(self.cfg)
         self.bridge.link_done.connect(self._on_link_started)
@@ -2898,7 +3094,7 @@ class MainWindow(QMainWindow):
         "Set it up myself" opens the whole set-up as before."""
         import welcome
         dlg = welcome.WelcomeDialog(self.cfg, self._welcome_link, self._welcome_save, self)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
+        if theme.run_modal(dlg) == QDialog.DialogCode.Accepted:
             if dlg.choice == welcome.USE_ADVANCED:
                 self.open_settings(guided=True)
             elif dlg.more:
@@ -3011,12 +3207,32 @@ class MainWindow(QMainWindow):
             core.save_config(self.cfg)
         core.log.info("workstation link on: %s", base)
 
+    def _front_dialog(self) -> bool:
+        """The settings and "Use a workstation" block only the main window
+        (theme.run_modal), so the tray menu or the circle could open one while
+        the other is open, and its Save would undo the other's changes. One at
+        a time: the open one comes to the front instead (True)."""
+        for dlg in (self._settings_dlg, self._link_dlg):
+            if dlg is not None:
+                dlg.showNormal()
+                dlg.raise_()
+                dlg.activateWindow()
+                return True
+        return False
+
     def open_link(self, code=""):
         """The "Use a workstation" window; applies what it returns. code: one
         pasted elsewhere (Settings), connected at once."""
         import link_dialog
+        if self._front_dialog():
+            return
         dlg = link_dialog.LinkDialog(self.cfg, self.link, self, code=code)
-        if dlg.exec() != QDialog.DialogCode.Accepted or not dlg.updates:
+        self._link_dlg = dlg
+        try:
+            accepted = theme.run_modal(dlg) == QDialog.DialogCode.Accepted
+        finally:
+            self._link_dlg = None
+        if not accepted or not dlg.updates:
             return
         updates = dict(dlg.updates)
         forget = updates.pop("_forget", False)
@@ -3060,6 +3276,8 @@ class MainWindow(QMainWindow):
                            "normal", 6000)
 
     def open_settings(self, tab=0, guided=False, extras=False):
+        if self._front_dialog():
+            return
         dlg = SettingsDialog(self.cfg, self)
         if guided:
             dlg.start_guided(extras=extras)
@@ -3067,7 +3285,12 @@ class MainWindow(QMainWindow):
             dlg.tabs.setCurrentIndex(tab)
         dlg.polish_source_ready.connect(self._on_polish_source_ready)
         dlg.bot_ready.connect(self._on_bot_ready)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
+        self._settings_dlg = dlg
+        try:
+            accepted = theme.run_modal(dlg) == QDialog.DialogCode.Accepted
+        finally:
+            self._settings_dlg = None
+        if accepted:
             old_lang = i18n.language()
             self.cfg.update(dlg.values())
             core.save_config(self.cfg)
@@ -3578,10 +3801,10 @@ class MainWindow(QMainWindow):
                               version=update.version), "normal", 8000)
         elif by_user:
             if error:
-                QMessageBox.warning(self, tr("Brepper Dictate — update"), error)
+                theme.warn(self, tr("Brepper Dictate — update"), error)
             else:
-                QMessageBox.information(self, tr("Brepper Dictate — update"),
-                                        tr("Brepper Dictate is up to date ({version}).", version=updater.current_version()))
+                theme.inform(self, tr("Brepper Dictate — update"),
+                             tr("Brepper Dictate is up to date ({version}).", version=updater.current_version()))
 
     def _ask_update(self, update) -> bool:
         """Install now? Installing restarts Dictate."""
@@ -3595,7 +3818,7 @@ class MainWindow(QMainWindow):
         b_install = box.addButton(tr("Install"), QMessageBox.ButtonRole.AcceptRole)
         box.addButton(QMessageBox.StandardButton.Cancel)
         box.setDefaultButton(b_install)
-        box.exec()
+        theme.run_modal(box)
         return box.clickedButton() is b_install
 
     def install_update(self):

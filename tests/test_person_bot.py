@@ -17,6 +17,18 @@ def app():
     return QApplication.instance() or QApplication([])
 
 
+def settle(dlg, timeout=5.0):
+    """Until the window's hermes work in the background is done."""
+    import time
+    end = time.monotonic() + timeout
+    QApplication.processEvents()
+    while dlg._busy and time.monotonic() < end:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    QApplication.processEvents()
+    assert not dlg._busy
+
+
 class FakeHermes:
     """The hermes program as far as Brepper uses it: profile create, config get / set."""
 
@@ -113,6 +125,7 @@ def test_the_window_offers_the_profile_named_like_the_person(app, tmp_path, herm
     dlg = person_bot.PersonBotDialog("Anna", cfg, store, hermes_home=hermes)
     dlg.r_hermes.setChecked(True)
     dlg._save()
+    settle(dlg)
     saved = store.get("Anna")
     assert saved["url"] == "http://127.0.0.1:8642/p/anna/v1" and saved["key"] == "anna-key"
     assert person_bot.summary(saved).endswith("anna")
@@ -141,11 +154,14 @@ def test_a_profile_that_reaches_the_whole_computer_is_locked_before_anyone_gets_
     dlg = person_bot.PersonBotDialog("Anna", {"bot_url": "http://127.0.0.1:8642/v1"}, store, hermes_home=hermes)
     dlg.r_hermes.setChecked(True)
     dlg._save()
+    settle(dlg)
     assert not store.has("Anna") and dlg.lock_btn.isVisibleTo(dlg) and "anna" in dlg.status.text()
     dlg.lock_btn.click()
+    settle(dlg)
     assert fake.config["anna"]["platform_toolsets"]["api_server"] == [
         "mcp-yorik", "web", "memory", "session_search", "skills", "todo"]
     dlg._save()
+    settle(dlg)
     assert store.get("Anna")["url"].endswith("/p/anna/v1")
 
     # Some tools set, a few of them reaching out: those go, the rest stays.
@@ -153,7 +169,7 @@ def test_a_profile_that_reaches_the_whole_computer_is_locked_before_anyone_gets_
     assert hermes_profiles.wide_tools("anna", hermes) == ["terminal", "file", "vision"]
     assert hermes_profiles.lock("anna", hermes) == ["web", "mcp-yorik"]
     # A connection elsewhere is not a profile here: nothing to check.
-    assert dlg._contained({"bot": "own", "url": "https://bot.example.com/p/anna/v1"})
+    assert dlg._local_profile({"bot": "own", "url": "https://bot.example.com/p/anna/v1"}) == ""
     dlg.deleteLater()
 
 
@@ -162,8 +178,9 @@ def test_a_new_profile_gets_its_own_key_the_owners_model_and_nothing_else(app, t
     store = PeopleStore(tmp_path / "people.json")
     dlg = person_bot.PersonBotDialog("Ben Laptop", {"bot_url": "http://127.0.0.1:8642/v1"}, store,
                                      hermes_home=hermes)
-    monkeypatch.setattr(person_bot.QInputDialog, "getText", lambda *a, **kw: (kw.get("text", ""), True))
+    monkeypatch.setattr(person_bot.theme, "ask_text", lambda *a, **kw: (kw.get("text", ""), True))
     dlg._new_profile()
+    settle(dlg)
     ben = fake.config["ben"]
     assert ben["model"]["default"] == "qwen" and ben["custom_providers"][0]["name"] == "local"
     assert ben["platform_toolsets"]["api_server"] == list(hermes_profiles.LOCKED_TOOLSETS)
@@ -172,9 +189,34 @@ def test_a_new_profile_gets_its_own_key_the_owners_model_and_nothing_else(app, t
     assert len(key) > 30 and key != "anna-key"
     assert dlg.profile.currentData() == "ben" and dlg.r_hermes.isChecked()
     dlg._save()
+    settle(dlg)
     assert store.get("Ben Laptop")["key"] == key
     with pytest.raises(hermes_profiles.HermesError):
         hermes_profiles.create("ben", hermes)                               # there already
     with pytest.raises(hermes_profiles.HermesError):
         hermes_profiles.create("Not ok", hermes)
+    dlg.deleteLater()
+
+
+def test_the_window_stays_awake_while_hermes_works(app, tmp_path, hermes, monkeypatch):
+    """Each start of hermes takes seconds: the work runs beside the window,
+    which says what it does and holds its buttons meanwhile."""
+    import threading
+    fake = hermes_profiles._hermes
+    go = threading.Event()
+
+    def slow(args, home, timeout=60):
+        go.wait(5)
+        return fake(args, home, timeout)
+    monkeypatch.setattr(hermes_profiles, "_hermes", slow)
+    store = PeopleStore(tmp_path / "people.json")
+    dlg = person_bot.PersonBotDialog("Anna", {"bot_url": "http://127.0.0.1:8642/v1"}, store, hermes_home=hermes)
+    dlg.r_hermes.setChecked(True)
+    dlg._save()                                     # returns at once: hermes runs in a thread
+    QApplication.processEvents()
+    assert dlg._busy and not dlg.save_btn.isEnabled() and "anna" in dlg.status.text()
+    dlg._save()                                     # a second click while busy does nothing
+    go.set()
+    settle(dlg)
+    assert dlg.save_btn.isEnabled() and store.get("Anna")["url"].endswith("/p/anna/v1")
     dlg.deleteLater()

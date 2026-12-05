@@ -18,7 +18,8 @@ def test_the_commands_resume_the_bots_own_session(monkeypatch):
 
 def test_a_terminal_window_is_found_on_every_system():
     argv, cwd = ["/usr/bin/claude", "--resume", "s1"], "/home/u/.cache/dictate/claude"
-    assert terminal.launch_args(argv, cwd, "win32") == argv                 # a console of its own
+    exe = [r"C:\Users\Anna Berg\.local\bin\claude.exe", "--resume", "s1"]
+    assert terminal.launch_args(exe, cwd, "win32") == ["cmd", "/k", "call"] + exe   # stays open after it ends
     npm = [r"C:\Users\Anna Berg\AppData\Roaming\npm\pi.cmd", "--session", "s1"]
     assert terminal.launch_args(npm, cwd, "win32") == ["cmd", "/k", "call"] + npm
     mac = terminal.launch_args(argv, cwd, "darwin")
@@ -38,3 +39,16 @@ def test_open_terminal_starts_it_in_the_sessions_folder(monkeypatch, tmp_path):
     assert not terminal.open_terminal([], str(tmp_path))
     monkeypatch.setattr(terminal, "launch_args", lambda argv, cwd: None)
     assert not terminal.open_terminal(["claude"], str(tmp_path))
+
+
+def test_on_windows_the_console_keeps_its_own_keyboard_and_screen(monkeypatch, tmp_path):
+    """Any stdin/stdout/stderr given to Popen would reach the program in the
+    new console instead of the console itself: claude then ended at once."""
+    started = []
+    monkeypatch.setattr(terminal.sys, "platform", "win32")
+    monkeypatch.setattr(terminal.subprocess, "CREATE_NEW_CONSOLE", 0x10, raising=False)
+    monkeypatch.setattr(terminal.subprocess, "Popen", lambda args, **kw: started.append((args, kw)))
+    assert terminal.open_terminal([r"C:\x\claude.exe", "--resume", "s1"], str(tmp_path))
+    args, kw = started[0]
+    assert args == ["cmd", "/k", "call", r"C:\x\claude.exe", "--resume", "s1"]
+    assert kw["creationflags"] == 0x10 and not {"stdin", "stdout", "stderr"} & set(kw)

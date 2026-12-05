@@ -376,8 +376,11 @@ def test_the_head_shows_where_the_question_was_asked(win):
 
 def test_a_dragged_window_stays_where_it_was_put(win):
     win.show_at(screen_rect().center(), "q")
-    QTest.mousePress(win.head, Qt.MouseButton.LeftButton)
-    QTest.mouseRelease(win.head, Qt.MouseButton.LeftButton)
+    # Pressed on the card, inside its border (the heading is hidden without a window context).
+    inside = QPoint(win.width() // 2, answer.EDGE + 2)
+    assert win._edges_at(inside) == Qt.Edge(0)
+    QTest.mousePress(win, Qt.MouseButton.LeftButton, pos=inside)
+    QTest.mouseRelease(win, Qt.MouseButton.LeftButton, pos=inside)
     win.move(screen_rect().left() + 10, screen_rect().top() + 10)
     where = win.pos()
     win.append_text("Antwort " * 40)
@@ -469,6 +472,26 @@ def test_the_window_can_be_made_bigger_and_then_keeps_its_size(win):
     # And not below the smallest useful size.
     win.setGeometry(win.x(), win.y(), 10, 10)
     assert win.width() >= answer.MIN_WIDTH and win.height() >= answer.MIN_HEIGHT
+
+
+def test_a_click_at_the_border_without_dragging_does_not_stop_the_window_growing(win):
+    """A click near the card's edge (to focus or move it) is no resize: the
+    next answer still makes the window taller instead of hiding in a view of
+    two lines."""
+    win.show_at(screen_rect().center(), "q")
+    win.append_text("kurz")
+    win.finish()
+    QApplication.processEvents()
+    before = win.height()
+    edge = QPoint(win.width() // 2, answer.EDGE - 1)
+    assert win._edges_at(edge) == Qt.Edge.TopEdge
+    QTest.mouseClick(win, Qt.MouseButton.LeftButton, pos=edge)
+    win.start_follow_up("mehr")
+    win.append_text("\n\n".join(f"Zeile {i} der langen Antwort." for i in range(12)))
+    win.finish()
+    QApplication.processEvents()
+    assert not win._sized
+    assert win.height() > before + 100
 
 
 def test_cards_from_the_bots_tools_show_under_the_answer_and_stay_in_the_conversation(win):

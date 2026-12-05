@@ -13,7 +13,8 @@ from pathlib import Path
 
 from PyQt6.QtCore import QEvent, QObject, Qt
 from PyQt6.QtGui import QColor, QFont, QFontDatabase, QPalette
-from PyQt6.QtWidgets import (QAbstractScrollArea, QAbstractSpinBox, QApplication, QComboBox, QDialog, QSlider,
+from PyQt6.QtWidgets import (QAbstractScrollArea, QAbstractSpinBox, QApplication, QComboBox, QDialog, QInputDialog,
+                             QMessageBox, QSlider,
                              QWidget)
 
 INK = "#10131C"           # ground
@@ -227,8 +228,8 @@ QLineEdit:disabled, QTextEdit:disabled, QPlainTextEdit:disabled, QSpinBox:disabl
     background: {INK}; color: {DISABLED}; border-color: {LINE}; border-style: dashed;
 }}
 QComboBox::drop-down {{ subcontrol-origin: padding; subcontrol-position: center right; border: 0; width: 28px; }}
-QComboBox::down-arrow {{ image: url({icons}/down.svg); width: 12px; height: 12px; }}
-QComboBox::down-arrow:disabled {{ image: url({icons}/down-off.svg); }}
+QComboBox::down-arrow {{ image: url("{icons}/down.svg"); width: 12px; height: 12px; }}
+QComboBox::down-arrow:disabled {{ image: url("{icons}/down-off.svg"); }}
 QComboBox QAbstractItemView {{
     background: {SURFACE_HIGH}; color: {TEXT}; border: 1px solid {LINE_STRONG}; padding: {sp['xs']}px;
     selection-background-color: {LINE_STRONG}; selection-color: {TEXT}; outline: 0;
@@ -240,10 +241,10 @@ QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{
 QAbstractSpinBox::up-button {{ subcontrol-position: top right; margin: 4px 4px 0 0; }}
 QAbstractSpinBox::down-button {{ subcontrol-position: bottom right; margin: 0 4px 4px 0; }}
 QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover {{ background: {SURFACE_HIGH}; border-radius: 4px; }}
-QAbstractSpinBox::up-arrow {{ image: url({icons}/up.svg); width: 10px; height: 10px; }}
-QAbstractSpinBox::down-arrow {{ image: url({icons}/down.svg); width: 10px; height: 10px; }}
-QAbstractSpinBox::up-arrow:disabled, QAbstractSpinBox::up-arrow:off {{ image: url({icons}/up-off.svg); }}
-QAbstractSpinBox::down-arrow:disabled, QAbstractSpinBox::down-arrow:off {{ image: url({icons}/down-off.svg); }}
+QAbstractSpinBox::up-arrow {{ image: url("{icons}/up.svg"); width: 10px; height: 10px; }}
+QAbstractSpinBox::down-arrow {{ image: url("{icons}/down.svg"); width: 10px; height: 10px; }}
+QAbstractSpinBox::up-arrow:disabled, QAbstractSpinBox::up-arrow:off {{ image: url("{icons}/up-off.svg"); }}
+QAbstractSpinBox::down-arrow:disabled, QAbstractSpinBox::down-arrow:off {{ image: url("{icons}/down-off.svg"); }}
 
 /* Check boxes and radio buttons: neutral, with a mark; the focus is a ring in the text colour. */
 QCheckBox, QRadioButton {{ spacing: {sp['s'] + 2}px; padding: 2px 0; }}
@@ -255,8 +256,8 @@ QCheckBox::indicator {{ border-radius: 5px; }}
 QRadioButton::indicator {{ border-radius: 9px; }}
 QCheckBox::indicator:hover, QRadioButton::indicator:hover {{ border-color: {TEXT}; }}
 QCheckBox::indicator:focus, QRadioButton::indicator:focus {{ border: 2px solid {TEXT}; }}
-QCheckBox::indicator:checked {{ background: {TEXT}; border-color: {TEXT}; image: url({icons}/check-ink.svg); }}
-QRadioButton::indicator:checked {{ background: {SURFACE}; border-color: {TEXT}; image: url({icons}/dot.svg); }}
+QCheckBox::indicator:checked {{ background: {TEXT}; border-color: {TEXT}; image: url("{icons}/check-ink.svg"); }}
+QRadioButton::indicator:checked {{ background: {SURFACE}; border-color: {TEXT}; image: url("{icons}/dot.svg"); }}
 QCheckBox::indicator:disabled, QRadioButton::indicator:disabled {{ border-color: {LINE_STRONG}; background: {INK}; }}
 QCheckBox:disabled, QRadioButton:disabled {{ color: {DISABLED}; }}
 
@@ -387,6 +388,52 @@ def grow_dialogs(app) -> None:
 # ignore those three).
 DWMWA_DARK_MODE = (20, 19)
 DWMWA_COLOURS = ((34, LINE), (35, INK), (36, TEXT))     # border, caption, caption text
+
+
+def run_modal(dlg) -> int:
+    """dlg.exec(), but blocking only the window the dialog belongs to (and
+    that window's own parents), not the whole program. exec() alone makes a
+    dialog application modal: an answer window open meanwhile could then not
+    be moved, scrolled or asked a follow-up until the dialog closed."""
+    dlg.setWindowModality(Qt.WindowModality.WindowModal)
+    return dlg.exec()
+
+
+def _message(icon, parent, title, text, buttons, default):
+    box = QMessageBox(icon, title, text, buttons, parent)
+    if default != QMessageBox.StandardButton.NoButton:
+        box.setDefaultButton(default)
+    run_modal(box)
+    clicked = box.clickedButton()
+    return box.standardButton(clicked) if clicked is not None else QMessageBox.StandardButton.NoButton
+
+
+# Like QMessageBox.information/warning/question and QInputDialog.getText, but
+# through run_modal: a short message no longer freezes the answer windows.
+def inform(parent, title, text):
+    _message(QMessageBox.Icon.Information, parent, title, text, QMessageBox.StandardButton.Ok,
+             QMessageBox.StandardButton.NoButton)
+
+
+def warn(parent, title, text):
+    _message(QMessageBox.Icon.Warning, parent, title, text, QMessageBox.StandardButton.Ok,
+             QMessageBox.StandardButton.NoButton)
+
+
+def ask(parent, title, text, buttons=QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        default=QMessageBox.StandardButton.NoButton):
+    """The button the person chose (QMessageBox.StandardButton)."""
+    return _message(QMessageBox.Icon.Question, parent, title, text, buttons, default)
+
+
+def ask_text(parent, title, label, text=""):
+    """(text, ok), like QInputDialog.getText."""
+    dlg = QInputDialog(parent)
+    dlg.setWindowTitle(title)
+    dlg.setLabelText(label)
+    dlg.setTextValue(text)
+    ok = run_modal(dlg) == QDialog.DialogCode.Accepted
+    return dlg.textValue(), ok
 
 
 def colorref(colour: str) -> int:

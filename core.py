@@ -127,7 +127,7 @@ def setup_logging():
     """Every recording leaves one line in LOG_PATH, so a dictation that went
     nowhere can be traced afterwards. Never logs transcribed text."""
     LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-    h = logging.handlers.RotatingFileHandler(LOG_PATH, maxBytes=1_000_000, backupCount=2)
+    h = logging.handlers.RotatingFileHandler(LOG_PATH, maxBytes=1_000_000, backupCount=2, encoding="utf-8")
     h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
     log.addHandler(h)
     # DICTATE_DEBUG=1 adds debug lines, e.g. the window context read at each
@@ -315,7 +315,9 @@ def load_config():
     cfg = dict(DEFAULT_CONFIG)
     if CONFIG_PATH.exists():
         try:
-            saved = json.loads(CONFIG_PATH.read_text())
+            # UTF-8, with or without the BOM PowerShell 5.1 writes (server/join.ps1);
+            # Windows would otherwise read it in its ANSI code page.
+            saved = json.loads(CONFIG_PATH.read_text(encoding="utf-8-sig"))
             if "provider" not in saved:
                 # A config from before providers existed was Groq-only. Keep it
                 # there instead of switching to a model that was never downloaded.
@@ -335,7 +337,13 @@ def load_config():
             saved.pop("polish_vocabulary", None)
             cfg.update(saved)
         except Exception:
-            pass
+            # Unreadable (cut short by a crash, edited by hand): the defaults for
+            # now, and the file kept aside, as the next save replaces it.
+            log.exception("config unreadable, kept as config.broken.json")
+            try:
+                shutil.copyfile(CONFIG_PATH, CONFIG_PATH.with_name("config.broken.json"))
+            except OSError:
+                pass
     return cfg
 
 
@@ -358,12 +366,32 @@ def kill_tree(proc) -> None:
 
 
 def save_config(cfg):
+    """Write the settings into a new file and put it in place of the old one,
+    so a crash or a full disk while writing never leaves a cut-off config
+    (which would read as the defaults and then be saved over)."""
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    CONFIG_PATH.write_text(json.dumps(cfg, indent=2))
+    data = json.dumps(cfg, indent=2)
+    tmp = CONFIG_PATH.with_name(CONFIG_PATH.name + ".tmp")
+    # Private from the first byte: it holds API keys.
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with open(fd, "w", encoding="utf-8") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
     try:
-        CONFIG_PATH.chmod(0o600)
+        tmp.chmod(0o600)          # an older .tmp left behind keeps its mode otherwise
     except Exception:
         pass
+    for attempt in range(5):
+        try:
+            os.replace(tmp, CONFIG_PATH)
+            return
+        except PermissionError:
+            # Windows: another program (a virus scanner, the dictate server)
+            # has the file open for a moment.
+            if attempt == 4:
+                raise
+            time.sleep(0.1)
 
 
 _notifier = None

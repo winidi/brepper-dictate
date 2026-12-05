@@ -72,9 +72,13 @@ def program() -> str:
         return found
     # Where Claude Code's own installer puts it, in case PATH does not say so
     # yet (Brepper started before the install).
-    for guess in ("~/.local/bin/claude", "~/.claude/local/claude"):
-        path = os.path.expanduser(guess + (".exe" if sys.platform == "win32" else ""))
-        if os.path.isfile(path) and os.access(path, os.X_OK):
+    guesses = [os.path.expanduser(g + (".exe" if sys.platform == "win32" else ""))
+               for g in ("~/.local/bin/claude", "~/.claude/local/claude")]
+    if sys.platform == "win32":
+        # Installed with npm: a .cmd in %APPDATA%\npm (like Pi, pi_agent.program).
+        guesses.append(os.path.join(os.environ.get("APPDATA", ""), "npm", "claude.cmd"))
+    for path in guesses:
+        if os.path.isfile(path) and (sys.platform == "win32" or os.access(path, os.X_OK)):
             return path
     return ""
 
@@ -261,8 +265,14 @@ class ClaudeCodeClient:
         try:
             if self._cancelled:
                 raise RuntimeError("Stopped.")
-            proc.stdin.write(line)
-            proc.stdin.close()
+            try:
+                proc.stdin.write(line)
+            except OSError:
+                pass            # it ended before it read the question: its own words say why (_read)
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
             yield from self._read(proc, errors)
         finally:
             core.kill_tree(proc)       # the window was closed: the turn goes with it
