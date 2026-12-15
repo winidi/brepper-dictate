@@ -12,7 +12,10 @@ context for "Ask your bot".
                           itself is never walked.
     selection(pid)        the text marked in the focused control, when that
                           control belongs to the program in front (pid) and
-                          offers the text pattern (edit fields, Word, browsers)
+                          offers the text pattern (edit fields, Word, browsers);
+                          and whether it can be written over: the marked
+                          range's IsReadOnly, else the control's own (a web
+                          page or a PDF is read-only, a field or Word is not)
 
 No comtypes: the few COM calls go straight through the interfaces' tables
 (UIAutomationClient.h), so nothing has to be generated in a frozen build.
@@ -42,10 +45,27 @@ AUTO_ElementFromHandle, AUTO_GetFocusedElement, AUTO_ControlViewWalker = 6, 8, 1
 EL_GetCurrentPatternAs, EL_ProcessId, EL_ControlType = 14, 20, 21
 EL_HasKeyboardFocus, EL_AutomationId, EL_ClassName = 26, 29, 30
 WALK_FirstChild, WALK_NextSibling = 4, 6
-VALUE_CurrentValue = 4
+VALUE_CurrentValue, VALUE_CurrentIsReadOnly = 4, 5
 TEXT_GetSelection = 5
 RANGES_Length, RANGES_GetElement = 3, 4
-RANGE_GetText = 12
+RANGE_GetAttributeValue, RANGE_GetText = 9, 12
+UIA_IsReadOnlyAttributeId = 40015
+VT_BOOL = 11
+
+
+class VARIANT(ctypes.Structure):
+    """Room for a VARIANT on 32 and 64 bit: its type, then the value."""
+    _fields_ = [("vt", ctypes.c_ushort), ("r1", ctypes.c_ushort), ("r2", ctypes.c_ushort),
+                ("r3", ctypes.c_ushort), ("val", ctypes.c_longlong), ("more", ctypes.c_void_p)]
+
+
+def read_only_flag(vt, val):
+    """A text attribute's IsReadOnly as UI Automation hands it: True or
+    False for a VT_BOOL, None for anything else (the attribute "mixed" over
+    the range, or not supported: an object, not a yes or no)."""
+    if vt != VT_BOOL:
+        return None
+    return (val & 0xFFFF) != 0
 
 
 class _Late(Exception):
@@ -163,27 +183,57 @@ class _Com:
         return ""
 
     def marked_text(self, pid):
+        """(the marked text, whether it can be written over: True, False or
+        None for not known)."""
         el = self.obj(self.auto, AUTO_GetFocusedElement)
         if not el or (pid and self.int(el, EL_ProcessId) != pid):
-            return ""
+            return "", None
         tp = self.pattern(el, UIA_TextPatternId, IID_TextPattern)
         if not tp:
-            return ""
+            return "", None
         ranges = self.obj(tp, TEXT_GetSelection)
         if not ranges:
-            return ""
-        parts = []
+            return "", None
+        parts, read_only = [], None
         for i in range(min(self.int(ranges, RANGES_Length), 20)):
             r = self.obj(ranges, RANGES_GetElement, (ctypes.c_int, i))
             if r:
                 parts.append(self.text(r, RANGE_GetText, (ctypes.c_int, MAX_SELECTION)))
-        return "\n".join(p for p in parts if p)[:MAX_SELECTION]
+                if i == 0:
+                    read_only = self._range_read_only(r)
+        marked = "\n".join(p for p in parts if p)[:MAX_SELECTION]
+        if marked and read_only is None:
+            read_only = self._control_read_only(el)
+        return marked, (None if read_only is None else not read_only)
+
+    def _range_read_only(self, r):
+        """The marked range's IsReadOnly: True, False, or None when the
+        program does not say (or says "mixed")."""
+        v = VARIANT()
+        try:
+            self.call(r, RANGE_GetAttributeValue, (ctypes.c_int, UIA_IsReadOnlyAttributeId),
+                      (ctypes.POINTER(VARIANT), ctypes.byref(v)))
+            return read_only_flag(v.vt, v.val)
+        except _Late:
+            raise
+        except Exception:
+            core.log.debug("windows ui automation: IsReadOnly of the marking", exc_info=True)
+            return None
+        finally:
+            self.oleaut.VariantClear(ctypes.byref(v))     # "mixed" and "not supported" are objects
+
+    def _control_read_only(self, el):
+        """The focused control's own IsReadOnly (value pattern: edit fields),
+        None when it has none."""
+        value = self.pattern(el, UIA_ValuePatternId, IID_ValuePattern)
+        return bool(self.int(value, VALUE_CurrentIsReadOnly)) if value else None
 
 
 def lookup(hwnd, pid, want_url, deadline=DEADLINE):
-    """(address bar text, marked text) for the window hwnd of process pid;
-    "" for anything not found in time."""
-    result = {"url": "", "marked": ""}
+    """{"url": address bar text, "marked": marked text, "editable": whether
+    the marking can be written over (None: not known)} for the window hwnd
+    of process pid; "" and None for anything not found in time."""
+    result = {"url": "", "marked": "", "editable": None}
     end = time.monotonic() + deadline
 
     def work():
@@ -193,6 +243,9 @@ def lookup(hwnd, pid, want_url, deadline=DEADLINE):
             for key, fn in (("marked", lambda: com.marked_text(pid)),
                             ("url", lambda: com.address_bar(hwnd) if want_url else "")):
                 try:
+                    if key == "marked":
+                        result["marked"], result["editable"] = fn()
+                        continue
                     result[key] = fn()
                 except _Late:
                     core.log.debug("windows ui automation: %s too late", key)

@@ -262,3 +262,124 @@ def test_a_mac_pastes_with_cmd_v_and_puts_the_old_clipboard_back(monkeypatch):
 
 def test_the_hotkey_is_ctrl_unless_chosen():
     assert core.DEFAULT_CONFIG["key"] == "ctrl" and "ctrl" in core.KEY_MAP
+
+
+def test_with_trailing_space_adds_one_space_only_where_none_is():
+    assert core.with_trailing_space("Hallo Welt.") == "Hallo Welt. "
+    assert core.with_trailing_space("Hallo Welt. ") == "Hallo Welt. "
+    assert core.with_trailing_space("Zeile\n") == "Zeile\n"
+    assert core.with_trailing_space("") == ""
+
+
+# --- typing on Wayland (issue #24) -----------------------------------------
+
+class _Tools:
+    """subprocess.run as the typing code sees it: which tools are installed
+    and with what each one exits."""
+
+    def __init__(self, codes):
+        self.codes, self.calls = codes, []
+
+    def __call__(self, cmd, **kw):
+        if cmd[0] not in self.codes:
+            raise FileNotFoundError(cmd[0])
+        self.calls.append((cmd[0], kw))
+        import subprocess
+        return subprocess.CompletedProcess(cmd, self.codes[cmd[0]])
+
+    def used(self):
+        return [tool for tool, _ in self.calls]
+
+
+def _wayland(monkeypatch, codes, layout=("de", "nodeadkeys")):
+    monkeypatch.setattr(core, "IS_WINDOWS", False)
+    monkeypatch.setattr(core, "IS_MACOS", False)
+    monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+    monkeypatch.delenv("DOTOOL_XKB_LAYOUT", raising=False)
+    monkeypatch.delenv("DOTOOL_XKB_VARIANT", raising=False)
+    monkeypatch.setattr(core, "_layout_cache", layout)
+    monkeypatch.setattr(core, "_us_keys_told", False)
+    notes = []
+    monkeypatch.setattr(core, "notify", lambda msg, **kw: notes.append(msg))
+    tools = _Tools(codes)
+    monkeypatch.setattr(core.subprocess, "run", tools)
+    return tools, notes
+
+
+def test_kde_wayland_types_through_dotool_in_the_keyboard_layout(monkeypatch):
+    """KWin refuses wtype; dotool gets the text line by line and the layout."""
+    tools, notes = _wayland(monkeypatch, {"wtype": 1, "dotool": 0, "ydotool": 0})
+    assert core._type_keys("Grüße äöü ß\nYZ yz")
+    assert tools.used() == ["wtype", "dotool"]
+    kw = tools.calls[1][1]
+    assert kw["input"] == "type Grüße äöü ß\nkey enter\ntype YZ yz\n"
+    assert kw["env"]["DOTOOL_XKB_LAYOUT"] == "de" and kw["env"]["DOTOOL_XKB_VARIANT"] == "nodeadkeys"
+    assert notes == []
+
+
+def test_a_layout_the_user_gave_dotool_is_kept(monkeypatch):
+    tools, _ = _wayland(monkeypatch, {"wtype": 1, "dotool": 0}, layout=("ch", ""))
+    monkeypatch.setenv("DOTOOL_XKB_LAYOUT", "fr")
+    assert core._type_keys("salut")
+    env = tools.calls[1][1]["env"]
+    assert env["DOTOOL_XKB_LAYOUT"] == "fr" and "DOTOOL_XKB_VARIANT" not in env
+
+
+def test_dotool_without_access_to_uinput_leaves_it_to_ydotool(monkeypatch):
+    tools, _ = _wayland(monkeypatch, {"wtype": 1, "dotool": 1, "ydotool": 0}, layout=("us", ""))
+    assert core._type_keys("hello")
+    assert tools.used() == ["wtype", "dotool", "ydotool"]
+
+
+def test_ydotool_on_a_german_keyboard_says_once_that_letters_may_be_wrong(monkeypatch):
+    """ydotool sends US keys and exits 0: the text is wrong and nothing failed."""
+    tools, notes = _wayland(monkeypatch, {"wtype": 1, "ydotool": 0})
+    assert core._type_keys("Grüße")
+    assert core._type_keys("noch einmal")
+    assert tools.used() == ["wtype", "ydotool", "wtype", "ydotool"]
+    assert len(notes) == 1 and "dotool" in notes[0] and "de" in notes[0]
+
+
+def test_ydotool_on_a_us_keyboard_says_nothing(monkeypatch):
+    _, notes = _wayland(monkeypatch, {"wtype": 1, "ydotool": 0}, layout=("us", ""))
+    assert core._type_keys("hello")
+    assert notes == []
+
+
+def test_no_typing_tool_at_all_is_reported(monkeypatch):
+    _, notes = _wayland(monkeypatch, {})
+    assert not core._type_keys("hello")
+    assert len(notes) == 1 and "dotool" in notes[0]
+
+
+def test_dotool_commands_keep_empty_lines_as_enter():
+    assert core.dotool_commands("a\r\n\nb") == "type a\nkey enter\nkey enter\ntype b\n"
+    assert core.dotool_commands(" leading space") == "type  leading space\n"
+
+
+@pytest.mark.parametrize("out, expected", [
+    ("rules:      evdev\nmodel:      pc105\nlayout:     de,us\nvariant:    nodeadkeys,\n", ("de", "nodeadkeys")),
+    ("rules:      evdev\nlayout:     ch\n", ("ch", "")),
+    ("[('xkb', 'de+nodeadkeys'), ('xkb', 'us')]\n", ("de", "nodeadkeys")),
+    ("[('xkb', 'ch')]\n", ("ch", "")),
+    ("[Layout]\nDisplayNames=,\nLayoutList=de,us\nUse=true\nVariantList=,dvorak\n", ("de", "")),
+    ("[Layout]\nLayoutList=ch\nVariantList=fr\n", ("ch", "fr")),
+    ("   System Locale: LANG=de_DE.UTF-8\n       VC Keymap: de-nodeadkeys\n      X11 Layout: de\n"
+     "       X11 Model: pc105\n     X11 Variant: nodeadkeys\n", ("de", "nodeadkeys")),
+    ("", ("", "")),
+])
+def test_layout_and_variant_from_each_source(out, expected):
+    assert core.layout_and_variant_of(out) == expected
+
+
+def test_kde_without_setxkbmap_still_knows_the_layout(monkeypatch, tmp_path):
+    """Fedora's KDE often has no setxkbmap; KDE keeps the layout in kxkbrc."""
+    def missing(cmd, **kw):
+        raise FileNotFoundError(cmd[0])
+    monkeypatch.setattr(core.subprocess, "run", missing)
+    kxkbrc = tmp_path / "kxkbrc"
+    kxkbrc.write_text("[Layout]\nLayoutList=de,us\nUse=true\nVariantList=,\n")
+    monkeypatch.setattr(core, "KDE_LAYOUT_FILE", kxkbrc)
+    monkeypatch.setattr(core, "_layout_cache", None)
+    assert core.keyboard_layout_and_variant() == ("de", "")
+    assert core.keyboard_layout() == "de"

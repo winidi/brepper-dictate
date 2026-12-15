@@ -11,6 +11,7 @@ import base64
 import json
 import re
 from typing import Iterator
+from urllib.parse import quote
 
 import requests
 
@@ -38,6 +39,10 @@ CARDS_NOTE = (
     "do not list those rows again, answer in a sentence or two and point out only what matters."
 )
 
+# The conversation a Hermes that can ask back keeps itself: response_id is
+# this and its session's id (_stream_hermes), not a Responses API id.
+SESSION = "session:"
+
 # How long the bot may think before it answers. Sent as Hermes' per-request
 # model_options; "" leaves it to the service. Services that refuse the field
 # get the question again without it.
@@ -60,10 +65,12 @@ def context_text(info) -> str:
         if info.window_title:
             lines.append(f"Window title: {info.window_title}")
         if getattr(info, "url", ""):
-            label = "Address" if getattr(info, "url_source", "") == "document" else "Address (as the address bar shows it)"
+            label = "Address" if getattr(info, "url_source", "") in ("document", "copied") else "Address (as the address bar shows it)"
             lines.append(f"{label}: {info.url}")
         if info.selection.strip():
             lines.append("Marked text, which the question is about:\n" + info.selection.strip())
+        if getattr(info, "area", False):
+            lines.append("Its picture shows only the area of the screen the user marked; the question is about that area.")
     return "\n".join(lines)
 
 
@@ -137,12 +144,19 @@ class BotClient:
         self.session_profile = ""
         self._response = None       # the request being read, for cancel()
         self._cancelled = False
+        self._session_header = {}   # the Hermes session this turn carries on (_stream_hermes)
+        self._approvals = {}        # request id -> Approval the user has not answered yet
+        self._asks_back_at = {}     # Hermes' paths for answering them (_asks_back)
 
     def cancel(self) -> None:
         """Ends the running turn from another thread (the answer window was
         closed): the connection closes, the stream ends. A service that never
-        answers (no network) no longer holds the turn until the timeout."""
+        answers (no network) no longer holds the turn until the timeout.
+        What Hermes still asks is denied first: nobody is there to allow it,
+        and Hermes would otherwise wait for the answer until it gives up."""
         self._cancelled = True
+        for a in list(self._approvals.values()):
+            self.answer_approval(a.fields(), "deny")
         r = self._response
         if r is not None:
             try:
@@ -153,7 +167,8 @@ class BotClient:
     def _post(self, path, body, timeout):
         if self._cancelled:
             raise RuntimeError("Stopped.")
-        r = requests.post(self.url + path, json=body, headers=self._headers(), stream=True, timeout=timeout)
+        r = requests.post(self.url + path, json=body, headers={**self._headers(), **self._session_header},
+                          stream=True, timeout=timeout)
         self._response = r
         if self._cancelled:
             r.close()
@@ -165,6 +180,8 @@ class BotClient:
 
     # Bot addresses that answered /responses with "not here": they get /chat/completions.
     _no_responses: set = set()
+    # Bot addresses and what Hermes there offers for asking back ({}: nothing, not Hermes).
+    _capabilities: dict = {}
     # Bot addresses that refused a question without a model: the model they list.
     _learned_models: dict = {}
     # The fields a service may refuse, per path: asked again without them.
@@ -224,7 +241,27 @@ class BotClient:
         and results may hold cards (cards_of). Every other bot is asked at
         /chat/completions as before, with text and Hermes' progress events
         only. Raises on HTTP and network errors; error_message() turns those
-        into a sentence."""
+        into a sentence.
+
+        A Hermes that can ask back before it runs something (_asks_back) is
+        asked at /chat/completions instead: there the question reaches the
+        user as an Approval (_stream_hermes), at /responses Hermes waits for
+        an answer nobody sees until it gives up."""
+        asks_back = self._asks_back()
+        if asks_back:
+            started = False
+            try:
+                for piece in self._stream_hermes(messages, timeout, previous, asks_back):
+                    started = True
+                    yield piece
+                return
+            except RuntimeError as e:
+                # As below: failed on the session it kept, before anything came.
+                if not previous.startswith(SESSION) or started or self._cancelled:
+                    raise
+                core.log.info("bot failed on its kept conversation (%s), asking with the whole one", e)
+                yield from self._stream_hermes(messages, timeout, "", asks_back)
+                return
         if self.url not in self._no_responses:
             started = False
             try:
@@ -328,6 +365,215 @@ class BotClient:
             if not seen:
                 raise _NoResponses()
 
+    def _asks_back(self) -> dict:
+        """Where Hermes takes the user's answer when it asks before running
+        something, and where it keeps what its tools found: {"root",
+        "approval", "messages", "session_header"} from its /capabilities;
+        {} for every other service and a Hermes that cannot ask back (they
+        are asked as before). Asked once per address; a service that does
+        not answer is asked again next time."""
+        if self.url in self._capabilities:
+            return self._capabilities[self.url]
+        if not self.url.endswith("/v1"):
+            self._capabilities[self.url] = {}
+            return {}
+        try:
+            r = requests.get(self.url + "/capabilities", headers=self._headers(), timeout=(3, 5))
+            data = r.json() if r.status_code == 200 else {}
+        except (requests.RequestException, ValueError) as e:
+            core.log.info("no capabilities from %s: %s", self.url, e)
+            return {}
+        if r.status_code not in (200, 404, 405):
+            return {}                       # a wrong key or a hiccup: the question says what it is
+        data = data if isinstance(data, dict) else {}
+        features = data.get("features") if isinstance(data.get("features"), dict) else {}
+        endpoints = data.get("endpoints") if isinstance(data.get("endpoints"), dict) else {}
+
+        def path(name):
+            e = endpoints.get(name)
+            p = e.get("path") if isinstance(e, dict) else ""
+            return p if isinstance(p, str) and p.startswith("/") else ""
+
+        found = {}
+        if (data.get("platform") == "hermes-agent" and features.get("approval_events") is True
+                and features.get("run_approval_response") is True
+                and path("chat_completions") == "/v1/chat/completions"
+                and "{run_id}" in path("run_approval") and "{session_id}" in path("session_messages")):
+            found = {"root": self.url[:-len("/v1")], "approval": path("run_approval"),
+                     "messages": path("session_messages"),
+                     "session_header": str(features.get("session_continuity_header") or "X-Hermes-Session-Id")}
+        core.log.info("bot at %s %s", self.url, "can ask before it runs something" if found else "is asked as before")
+        self._capabilities[self.url] = found
+        return found
+
+    def _stream_hermes(self, messages, timeout, previous, asks_back) -> Iterator:
+        """Hermes at /chat/completions, where it can ask: before it runs
+        something it counts as risky (a script, a command) the stream
+        carries its question, yielded as Approval for the user to answer
+        (answer_approval). The stream carries no tool results, so the cards
+        of each finished tool come from Hermes' record of the session
+        (_session_cards). With previous ("session:<id>", this conversation's
+        session) Hermes carries the conversation on there, with what its
+        tools did and found in it; a session it no longer has gets the
+        whole conversation."""
+        self._asks_back_at = asks_back
+        msgs = [dict(m) for m in messages]
+        if msgs and msgs[0].get("role") == "system" and isinstance(msgs[0].get("content"), str):
+            msgs[0]["content"] = (msgs[0]["content"] + "\n\n" + CARDS_NOTE).strip()
+        else:
+            msgs.insert(0, {"role": "system", "content": CARDS_NOTE})
+        body = {"messages": msgs, "stream": True}
+        if self.model:
+            body["model"] = self.model
+        if self.reasoning:
+            body["model_options"] = {"reasoning_effort": self.reasoning}
+            body["reasoning_effort"] = self.reasoning
+        session = previous[len(SESSION):] if previous.startswith(SESSION) else ""
+        # Hermes carries a session on only for a caller with its key.
+        self._session_header = {asks_back["session_header"]: session} if session and self.key else {}
+        try:
+            r = self._send("/chat/completions", body, timeout)
+            if self._session_header and r.status_code in (400, 403, 404, 409, 410):
+                core.log.info("Hermes refused the kept session (%s): the whole conversation instead", r.status_code)
+                r.close()
+                self._session_header = {}
+                r = self._send("/chat/completions", body, timeout)
+        finally:
+            self._session_header = {}
+        try:
+            with r:
+                self.session_id = (r.headers.get("X-Hermes-Session-Id") or "").strip()
+                self.session_profile = (re.search(r"/p/([a-z0-9][a-z0-9_-]*)/v1$", self.url) or [None, ""])[1]
+                self.response_id = SESSION + self.session_id if self.session_id else ""
+                if r.status_code >= 400:
+                    r.brepper_detail = server_error_text(r)
+                r.raise_for_status()
+                if "text/event-stream" not in r.headers.get("Content-Type", ""):
+                    text = strip_thinking(r.json()["choices"][0]["message"].get("content") or "")
+                    if text:
+                        yield text
+                    return
+                r.encoding = "utf-8"
+                thinking = ThinkingFilter()
+                calls, shown = [], set()        # this turn's tool calls; those whose cards came
+                got_text = False
+                event = ""
+                for line in r.iter_lines(decode_unicode=True):
+                    if not line:
+                        event = ""
+                        continue
+                    if line.startswith("event:"):
+                        event = line[6:].strip()
+                        continue
+                    if not line.startswith("data:"):
+                        continue
+                    payload = line[5:].strip()
+                    if event:
+                        try:
+                            data = json.loads(payload)
+                        except ValueError:
+                            continue
+                        if event == "approval.request":
+                            asked = approval_of(data)
+                            if asked is not None:
+                                core.log.info("Hermes asks before it runs something (%s)", asked.reason or "no reason given")
+                                self._approvals[asked.request_id] = asked
+                                yield asked
+                        elif event == "hermes.tool.progress" and isinstance(data, dict):
+                            call = str(data.get("toolCallId") or "")
+                            if data.get("status") == "running":
+                                if call and call not in calls:
+                                    calls.append(call)
+                                tool = str(data.get("tool") or "")
+                                if tool in _QUIET_TOOLS:
+                                    step = None
+                                elif tool.startswith("mcp__") and str(data.get("label") or tool) == tool:
+                                    step = progress_of_call(tool)       # no label of its own: "yorik: check_calendar"
+                                else:
+                                    step = progress_of(payload)
+                                if step is not None:
+                                    yield step
+                            elif data.get("status") == "completed" and call:
+                                found = self._session_cards([call], shown)
+                                if found:
+                                    yield Cards(found)
+                        elif event == "hermes.status":
+                            notice = notice_of(data)
+                            if notice is not None:
+                                yield notice
+                        continue
+                    if payload == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(payload)
+                        choice = chunk["choices"][0]
+                    except (ValueError, LookupError, TypeError):
+                        continue
+                    piece = thinking.feed((choice.get("delta") or {}).get("content") or "")
+                    if piece:
+                        got_text = True
+                        yield piece
+                    err = chunk.get("error") if isinstance(chunk, dict) else None
+                    if choice.get("finish_reason") == "error" and not got_text and isinstance(err, dict):
+                        raise RuntimeError(str(err.get("message") or "The bot failed.")[:300])
+                # Results Hermes had not written down yet when their tool finished.
+                found = self._session_cards([c for c in calls if c not in shown], shown)
+                if found:
+                    yield Cards(found)
+        finally:
+            self._approvals.clear()             # the turn is over: nothing waits for an answer
+
+    def _session_cards(self, wanted, shown) -> list:
+        """The cards in the results of the tool calls wanted (their ids),
+        read from Hermes' record of this turn's session; each call once
+        (shown). [] when there is nothing to read."""
+        wanted = [c for c in wanted if c not in shown]
+        at = self._asks_back_at
+        if not (wanted and self.session_id and at):
+            return []
+        url = at["root"] + at["messages"].replace("{session_id}", quote(self.session_id, safe=""))
+        try:
+            r = requests.get(url, params={"order": "latest", "limit": 100}, headers=self._headers(), timeout=(3, 10))
+            r.raise_for_status()
+            rows = r.json().get("data") or []
+        except (requests.RequestException, ValueError, AttributeError) as e:
+            core.log.info("no tool results from Hermes' session: %s", e)
+            return []
+        results = {}
+        for m in rows if isinstance(rows, list) else []:
+            if isinstance(m, dict) and m.get("role") == "tool" and m.get("tool_call_id") in wanted:
+                results.setdefault(m["tool_call_id"], m.get("content"))
+        found = []
+        for call in wanted:                     # in the order the bot called them
+            if call in results:
+                shown.add(call)
+                found.extend(cards_of(_output_text(results[call])))
+        return found
+
+    def answer_approval(self, asked: dict, choice: str) -> bool:
+        """The user's answer to an Approval (its fields()): "once" runs it
+        this one time, "deny" does not. False when Hermes did not take it
+        (it no longer waits: it gave up, or the turn ended)."""
+        request_id = str(asked.get("request_id") or "")
+        self._approvals.pop(request_id, None)
+        at, run_id = self._asks_back_at, str(asked.get("run_id") or "")
+        if not (at and run_id and request_id) or choice not in ("once", "deny"):
+            return False
+        body = {"choice": choice, "request_id": request_id}
+        if type(asked.get("execution_generation")) is int:
+            body["execution_generation"] = asked["execution_generation"]
+        url = at["root"] + at["approval"].replace("{run_id}", quote(run_id, safe=""))
+        try:
+            r = requests.post(url, json=body, headers=self._headers(), timeout=(3, 10))
+        except requests.RequestException as e:
+            core.log.warning("answer to Hermes' question not sent: %s", e)
+            return False
+        if r.status_code >= 400:
+            core.log.warning("Hermes did not take the answer (%s): %s", r.status_code, server_error_text(r)[:200])
+            return False
+        core.log.info("Hermes' question answered: %s", choice)
+        return True
+
     def _stream_chat(self, messages, timeout) -> Iterator:
         body = {"messages": messages, "stream": True}
         if self.model:
@@ -416,6 +662,53 @@ def _output_text(output) -> str:
 class Cards(list):
     """What a tool found, as cards ({"type": "events_found", ...}), yielded by
     BotClient.stream between the pieces of the answer. cards.py shows them."""
+
+
+class Approval:
+    """Hermes asks before it runs something (a script, a command it counts
+    as risky): what it would run, why it asks, and what names the question
+    for the answer (fields(), BotClient.answer_approval). Yielded by
+    BotClient.stream; the answer window shows it as a card (approval_card)."""
+
+    def __init__(self, command: str, reason: str, run_id: str, request_id: str, generation=None):
+        self.command = command
+        self.reason = reason
+        self.run_id = run_id
+        self.request_id = request_id
+        self.generation = generation
+
+    def fields(self) -> dict:
+        out = {"run_id": self.run_id, "request_id": self.request_id}
+        if self.generation is not None:
+            out["execution_generation"] = self.generation
+        return out
+
+    def __repr__(self):
+        return f"Approval({self.command[:40]!r})"
+
+
+def approval_of(data) -> "Approval | None":
+    """A Hermes "approval.request" event as Approval; None without what an
+    answer needs."""
+    if not isinstance(data, dict):
+        return None
+    command = str(data.get("command") or "").strip()
+    run_id, request_id = str(data.get("run_id") or ""), str(data.get("request_id") or "")
+    if not (command and run_id and request_id):
+        return None
+    generation = data.get("execution_generation")
+    return Approval(command, " ".join(str(data.get("description") or "").split()), run_id, request_id,
+                    generation if type(generation) is int else None)
+
+
+def approval_card(asked: Approval) -> dict:
+    """An Approval as a card with "Allow once" and "Deny"; the answer
+    window sends the button's choice (answer_approval)."""
+    fields = asked.fields()
+    return {"type": "approval", "uid": "hermes-approval-" + asked.request_id,
+            "title": tr("Hermes would like to run this"), "reason": asked.reason, "command": asked.command,
+            "actions": [{"label": tr("Allow once"), "approve": fields, "choice": "once"},
+                        {"label": tr("Deny"), "approve": fields, "choice": "deny"}]}
 
 
 def cards_of(text: str) -> list:

@@ -91,7 +91,9 @@ PROVIDERS = {
         "key_prefix":    None,
         "default_model": "parakeet-primeline-int8",
         "models": [("parakeet-primeline (German, int8)", "parakeet-primeline-int8"),
-                   ("Parakeet v3 (25 languages: English, Polish, French … int8)", "parakeet-tdt-0.6b-v3-int8")],
+                   ("Parakeet v3 (25 languages: English, Polish, French … int8)", "parakeet-tdt-0.6b-v3-int8"),
+                   ("Parakeet v2 (English only, fewer mistakes, int8)", "parakeet-tdt-0.6b-v2-int8"),
+                   ("Parakeet 110M (English only, about 3x as fast)", "parakeet-tdt-110m-en")],
         "is_local":      True,
     },
 }
@@ -226,6 +228,9 @@ DEFAULT_CONFIG = {
     "model":                 PROVIDERS[FRESH_PROVIDER]["default_model"],
     "threshold":             2.0,   # seconds; a shorter hold is discarded
     "output_method":         "paste",  # how the text reaches the window: paste | type (key presses)
+    "trailing_space":        True,  # a space after each dictation, so the next one does not stick to its full stop
+    "live_text":             True,  # local speech: decode while the hotkey is held (faster at the release)
+    "live_card":             True,  # ... and show the text so far in a card in place of the circle (pie.LiveCard)
     "disable_capslock":      True,  # hotkey Caps Lock: switch the Caps Lock function off in the desktop
     "capslock_managed":      False, # True once Dictate itself switched it off (so it may undo that)
     "local_stt_num_threads": 4,    # sherpa-onnx CPU thread count for parakeet_local
@@ -248,12 +253,17 @@ DEFAULT_CONFIG = {
     "polish_device":         "auto",   # auto | cuda | vulkan | cpu
     "polish_threads":        4,        # CPU threads for llama-server
     "polish_timeout":        8.0,      # seconds; after that the raw text is typed
-    "polish_style":          "",       # the user's own texts as a style sample
-    "polish_signature":      "",       # added word for word to modes with {signature}; "" -> none
+    "polish_style":          "",       # older settings: one style sample for all (now per entry, pie.move_style_into_entries)
+    "polish_signature":      "",       # older settings: added to modes with {signature} (now per entry)
     "polish_default_instructions": "", # "" -> polish.DEFAULT_INSTRUCTIONS
     "polish_profiles":       None,     # None -> polish.DEFAULT_PROFILES
     "polish_modes":          None,     # pie-menu modes; None -> pie.DEFAULT_MODES, [] -> no pie
     "pie_slots":             None,     # ids on the places of the circle (pie.slot_ids); None -> every mode
+    "pie_styles":            {},       # "Written text"'s style sample, by id (the modes keep theirs in the mode)
+    "pie_instructions":      {},       # the user's own instructions for built-in entries (written text, Ask, languages), by id
+    "pie_tiles":             [],       # tiles of the circle: {"name", "count", "slots"} each (pie.tiles_for)
+    "pie_confirm":           False,    # a place counts only after the pointer rested on it pie.CONFIRM_S (it fills)
+    "pie_centre":            "verbatim",  # letting go without a move: "verbatim" or "clean" (written text, pie.centre_writes)
     # Ask your bot (bot.py): any OpenAI-compatible chat API. Empty URL = no bot.
     "bot_url":               "",       # base URL, usually ending in /v1
     "bot_key":               "",       # API key, if the service wants one
@@ -662,37 +672,87 @@ def _type_keys(text):
     # xdotool respects the active XKB layout (correct German umlauts, no y/z
     # swap on QWERTZ). Prefer it on X11 where it actually works. On Wayland,
     # native windows ignore XTEST. wtype speaks the virtual-keyboard protocol
-    # and sends keysyms, so the layout comes out right (KDE, wlroots); GNOME
-    # does not implement that protocol, so wtype fails there and ydotool takes
-    # over, which writes raw US-QWERTY scancodes via /dev/uinput — layout-
-    # agnostic and therefore wrong for non-US keyboards, but the only option
-    # for typing into native GNOME Wayland windows today.
+    # and sends keysyms, so the layout comes out right (wlroots); GNOME and
+    # KDE's KWin do not implement that protocol, so wtype fails there. dotool
+    # comes next: it writes to /dev/uinput like ydotool, but works out the
+    # keys from the keyboard layout we tell it (issue #24: Fedora 45 KDE has
+    # no X11 session left). ydotool is the last resort: it sends US-QWERTY
+    # keys, so on any other layout umlauts vanish and y/z swap (told once).
     on_x11 = os.environ.get("XDG_SESSION_TYPE") == "x11"
-    tools = ["xdotool", "ydotool"] if on_x11 else ["wtype", "ydotool", "xdotool"]
+    tools = ["xdotool", "ydotool"] if on_x11 else ["wtype", "dotool", "ydotool", "xdotool"]
     commands = {
         "xdotool": ["xdotool", "type", "--delay", "0", "--", text],
         "wtype":   ["wtype", "--", text],
+        "dotool":  ["dotool"],
         "ydotool": ["ydotool", "type", "--key-delay", "0", "--", text],
     }
     for tool in tools:
+        extra = {"input": dotool_commands(text), "text": True, "env": _dotool_env()} if tool == "dotool" else {}
         try:
             r = subprocess.run(commands[tool], check=False,
-                               stderr=None if tool == "xdotool" else subprocess.DEVNULL)
+                               stderr=None if tool == "xdotool" else subprocess.DEVNULL, **extra)
         except FileNotFoundError:
             continue
-        if r.returncode != 0 and tool == "wtype":
-            # Compositor without the virtual-keyboard protocol (GNOME): nothing
-            # was typed, the next tool gets its turn.
-            log.info("wtype exited with %s, trying ydotool", r.returncode)
+        if r.returncode != 0 and tool in ("wtype", "dotool"):
+            # wtype: compositor without the virtual-keyboard protocol (GNOME,
+            # KDE). dotool: /dev/uinput not writable. Nothing was typed, the
+            # next tool gets its turn.
+            log.info("%s exited with %s, trying the next tool", tool, r.returncode)
             continue
         if r.returncode != 0:
             log.error("%s exited with %s — text not typed", tool, r.returncode)
             notify(tr("Typing failed ({tool} exit {code})", tool=tool, code=r.returncode), urgency="critical", timeout_ms=5000)
             return False
+        if tool == "ydotool" and not on_x11:
+            _tell_us_keys_once()
         return True
-    log.error("no typing tool found (xdotool, ydotool, wtype) — text not typed")
-    notify(tr("Typing failed: neither xdotool nor ydotool is installed"), urgency="critical", timeout_ms=5000)
+    log.error("no typing tool found (xdotool, wtype, dotool, ydotool) — text not typed")
+    notify(tr("Typing failed: no typing tool is installed (dotool, ydotool or xdotool)"),
+           urgency="critical", timeout_ms=5000)
     return False
+
+
+def dotool_commands(text: str) -> str:
+    """What dotool reads for text: one command per line, so each line of the
+    dictation is a "type", with "key enter" between them."""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    out = []
+    for i, line in enumerate(lines):
+        if i:
+            out.append("key enter")
+        if line:
+            out.append("type " + line)
+    return "\n".join(out) + "\n"
+
+
+def _dotool_env() -> dict:
+    """dotool types keycodes for the layout it is told (default: US), so it
+    gets the session's layout and variant, unless the user set them."""
+    env = dict(os.environ)
+    layout, variant = keyboard_layout_and_variant()
+    if layout:
+        env.setdefault("DOTOOL_XKB_LAYOUT", layout)
+        if variant:
+            env.setdefault("DOTOOL_XKB_VARIANT", variant)
+    return env
+
+
+_us_keys_told = False
+
+
+def _tell_us_keys_once() -> None:
+    """ydotool typed on Wayland: on a keyboard other than US that text has
+    lost its umlauts and swapped y/z, and nothing failed. Say so once a run,
+    with the way out."""
+    global _us_keys_told
+    layout = keyboard_layout()
+    if _us_keys_told or layout in ("", "us"):
+        return
+    _us_keys_told = True
+    log.warning("ydotool typed US keys on a %s keyboard; install dotool for the right letters", layout)
+    notify(tr("Typed with US keys, but your keyboard is {layout}: umlauts may be missing and y/z swapped. "
+              "Install dotool, then Brepper types the right letters.", layout=layout),
+           urgency="normal", timeout_ms=10000)
 
 
 # Typing goes key by key: a letter that no key of the keyboard layout makes
@@ -704,30 +764,76 @@ LAYOUT_LETTERS = {
     "es": "ñÑáéíóúüÁÉÍÓÚÜ¿¡çÇ€ºª", "it": "àèéìòùÀÈÉÌÒÙ€°§", "pt": "ãõáéíóúâêôàçÃÕÁÉÍÓÚÂÊÔÀÇ€ºª",
     "tr": "çğıöşüÇĞİÖŞÜ€", "gb": "£€", "us": "",
 }
-_layout_cache = None
+_layout_cache = None      # (layout, variant) once asked
+KDE_LAYOUT_FILE = Path(os.path.expanduser("~/.config/kxkbrc"))
+
+
+def layout_and_variant_of(out: str) -> tuple:
+    """The first layout and its variant in what one of the sources printed:
+    setxkbmap -query, GNOME's input sources, KDE's kxkbrc or localectl
+    status. ("", "") when out names none."""
+    patterns = (
+        (r"^layout:\s*([a-z]+)", r"^variant:\s*(\S*)"),                 # setxkbmap -query
+        (r"\('xkb', '([a-z]+)(?:\+([^']*))?'", None),                     # gsettings: 'de+nodeadkeys'
+        (r"^LayoutList=([a-z]+)", r"^VariantList=([^\n]*)"),              # ~/.config/kxkbrc
+        (r"X11 Layout:\s*([a-z]+)", r"X11 Variant:\s*(\S*)"),            # localectl status
+    )
+    for layout_re, variant_re in patterns:
+        m = re.search(layout_re, out, re.M)
+        if not m:
+            continue
+        if variant_re is None:
+            variant = m.group(2) or ""
+        else:
+            v = re.search(variant_re, out, re.M)
+            variant = v.group(1) if v else ""
+        return m.group(1), variant.split(",")[0].strip()
+    return "", ""
+
+
+def keyboard_layout_and_variant() -> tuple:
+    """The first keyboard layout of this session on Linux and its variant,
+    ("de", "nodeadkeys") or ("ch", ""); ("", "") unknown. Asked in turn:
+    setxkbmap (X11, and XWayland), GNOME, KDE (where setxkbmap is often not
+    installed), the system's default."""
+    global _layout_cache
+    if _layout_cache is None:
+        _layout_cache = ("", "")
+        sources = (["setxkbmap", "-query"], ["gsettings", "get", "org.gnome.desktop.input-sources", "sources"],
+                   KDE_LAYOUT_FILE, ["localectl", "status"])
+        for source in sources:
+            try:
+                if isinstance(source, Path):
+                    out = source.read_text(encoding="utf-8", errors="replace")
+                else:
+                    out = subprocess.run(source, capture_output=True, text=True, timeout=2).stdout
+            except (OSError, subprocess.SubprocessError):
+                continue
+            found = layout_and_variant_of(out)
+            if found[0]:
+                _layout_cache = found
+                break
+    return _layout_cache
 
 
 def keyboard_layout() -> str:
     """The first keyboard layout of this session on Linux ("de"), "" unknown."""
-    global _layout_cache
-    if _layout_cache is None:
-        _layout_cache = ""
-        for cmd in (["setxkbmap", "-query"], ["gsettings", "get", "org.gnome.desktop.input-sources", "sources"]):
-            try:
-                out = subprocess.run(cmd, capture_output=True, text=True, timeout=2).stdout
-            except (OSError, subprocess.SubprocessError):
-                continue
-            m = re.search(r"layout:\s*([a-z]+)", out) or re.search(r"\('xkb', '([a-z]+)", out)
-            if m:
-                _layout_cache = m.group(1)
-                break
-    return _layout_cache
+    return keyboard_layout_and_variant()[0]
 
 
 def keys_lack(text: str, layout: str) -> bool:
     """Whether some letter of text is on no key of the layout."""
     have = LAYOUT_LETTERS.get(layout, "")
     return any(ord(c) > 127 and c not in have for c in text if not c.isspace())
+
+
+def with_trailing_space(text):
+    """The dictation with one space after it, so the next dictation does not
+    start right at its full stop. Text that already ends in white space (a
+    line break, a space) stays as it is."""
+    if not text or text[-1].isspace():
+        return text
+    return text + " "
 
 
 def type_text(text, app="", method="paste"):
@@ -819,6 +925,15 @@ class Recorder:
             stream.start()
             self._take = (stream, frames)
 
+    def peek(self):
+        """The running take's audio so far (int16), or None. Any thread: the
+        frames are only ever appended to."""
+        take = self._take
+        if take is None:
+            return None
+        frames = list(take[1])
+        return np.concatenate(frames, axis=0) if frames else None
+
     def detach(self):
         """Non-blocking: give up the current take (or None). Safe on the GUI thread."""
         with self.lock:
@@ -880,6 +995,25 @@ def keep_failed_audio(audio):
         log.exception("could not keep failed recording")
 
 
+TAKES_DIR = LOG_PATH.parent / "takes"
+
+
+def keep_live_take(audio, text, cuts):
+    """For comparing (only with DICTATE_KEEP_TAKES set): a take decoded while
+    it ran, kept as a WAV beside what came out (before replacements) and where
+    its pieces ended, so it can be decoded again at once and set against it."""
+    try:
+        import time
+        TAKES_DIR.mkdir(parents=True, exist_ok=True)
+        stem = TAKES_DIR / time.strftime("%Y%m%d-%H%M%S")
+        stem.with_suffix(".wav").write_bytes(to_wav_bytes(audio).getvalue())
+        stem.with_suffix(".json").write_text(json.dumps(
+            {"live": text, "cuts_s": [round(c / SAMPLE_RATE, 2) for c in cuts]}, ensure_ascii=False, indent=1))
+        log.info("kept the take for comparing as %s.wav", stem)
+    except Exception:
+        log.exception("could not keep the take for comparing")
+
+
 # ---------------------------------------------------------------------------
 # Vocabulary: names and terms the recognizer spells by sound.
 #
@@ -938,10 +1072,26 @@ def apply_replacements(text, repl):
 LONG_DICTATION_S = 20   # the same limit as server.pool.PARALLEL_FROM_S
 
 
-def transcribe(audio, cfg, app="", mode="", may_keep=True):
+def start_live_take(cfg, read, on_text):
+    """Decoding while the hotkey is held (local_stt.LiveTake), with the
+    recognizer the take's end will use; None when the speech is recognised
+    elsewhere (a server, the cloud) or "live_text" is off. on_text(text)
+    gets all heard so far, with the corrections of Names and terms."""
+    p = PROVIDERS.get(cfg.get("provider", DEFAULT_PROVIDER), PROVIDERS[DEFAULT_PROVIDER])
+    if not p.get("is_local") or not cfg.get("live_text", True):
+        return None
+    import local_stt
+    local_stt.select(cfg.get("model") or p["default_model"])
+    rec = local_stt.get_recognizer(int(cfg.get("local_stt_num_threads", local_stt.DEFAULT_THREADS)))
+    _, repl = parse_vocabulary(cfg.get("vocabulary"))
+    return local_stt.LiveTake(read, rec, lambda text: on_text(apply_replacements(text, repl)))
+
+
+def transcribe(audio, cfg, app="", mode="", may_keep=True, live=None):
     """The words in audio. app and mode go to a Dictate server only with a
     dictation it may keep (store_consent.py); nothing else sends them.
-    may_keep False (a question for a bot) never asks it to keep one."""
+    may_keep False (a question for a bot) never asks it to keep one.
+    live: the take's local_stt.LiveTake, which decoded most of it already."""
     provider = cfg.get("provider", DEFAULT_PROVIDER)
     p = PROVIDERS.get(provider, PROVIDERS[DEFAULT_PROVIDER])
     terms, repl = parse_vocabulary(cfg.get("vocabulary"))
@@ -949,11 +1099,21 @@ def transcribe(audio, cfg, app="", mode="", may_keep=True):
         import local_stt
         local_stt.select(cfg.get("model") or p["default_model"])
         threads = int(cfg.get("local_stt_num_threads", local_stt.DEFAULT_THREADS))
-        if len(audio) > LONG_DICTATION_S * SAMPLE_RATE:
+        text = None
+        if live is not None:
+            # Most of a long take was decoded while it ran: only the rest now.
+            t0 = time.monotonic()
+            text = live.finish(audio)
+            if text is not None:
+                log.info("decoded during the take: %d pieces, the rest in %.2fs", live.pieces,
+                         time.monotonic() - t0)
+                if os.environ.get("DICTATE_KEEP_TAKES"):
+                    keep_live_take(audio, text, live.cuts)
+        if text is None and len(audio) > LONG_DICTATION_S * SAMPLE_RATE:
             # Long: cut in the speaker's pauses, a few pieces at the same time.
             from server.pool import shared_pool
             text = shared_pool(threads).transcribe(audio)
-        else:
+        elif text is None:
             text = local_stt.get_recognizer(num_threads=threads).transcribe(audio)
         return apply_replacements(text, repl)
     # HTTP providers

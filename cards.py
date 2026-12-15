@@ -213,6 +213,19 @@ def _confirm(c) -> str:
     return out
 
 
+def _approval(c) -> str:
+    """Hermes asks before it runs something: what it would run, as it is,
+    and why it asks. Lines that would open or close a block of the answer
+    get an invisible mark, so the command stays in its own box."""
+    out = f"**{_esc(c.get('_done') or c.get('title') or tr('Please confirm'))}**"
+    if c.get("reason"):
+        out += "\n\n" + _esc(tr("Hermes asks because: {why}", why=c["reason"]))
+    lines = str(c.get("command") or "").expandtabs(4).splitlines() or [""]
+    out += "\n\n" + "\n".join("    " + ("\u200b" + line if re.match(r"\s*(```|~~~)", line) else line)
+                                for line in lines)
+    return out
+
+
 def _email_sent(c) -> str:
     """The email went out. Shown on its own only when the window has no
     card of it to mark as sent (the window sets "_shown_on" otherwise)."""
@@ -390,6 +403,8 @@ def to_markdown(cards, today=None) -> str:
             md = _done(c)
         elif kind == "confirm":
             md = _confirm(c)
+        elif kind == "approval":
+            md = _approval(c)
         elif kind == "attachments_found":
             md = _attachments(c)
         elif kind == "document_filed":

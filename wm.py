@@ -41,6 +41,8 @@ class WMInfo:
     selection: str = ""           # text marked in that window, where the desktop tells
     url: str = ""                 # browsers: the address of the tab in front (a11y_url.py)
     url_source: str = ""          # "document" (full) or "addressbar" (shortened)
+    area: bool = False            # the picture is an area the user marked in this window, not all of it
+    editable: bool | None = None  # the marked text can be written over; None: not known (Windows tells)
 
 
 class Backend:
@@ -64,6 +66,11 @@ class Backend:
         them apart."""
         return ""
 
+    def window_state(self, wid) -> str:
+        """What became of a window active_window_id() gave: "normal",
+        "minimized", "gone" (closed), or "" where it cannot be told."""
+        return ""
+
 
 class WindowsBackend(Backend):
     name = "windows"
@@ -75,6 +82,15 @@ class WindowsBackend(Backend):
             return int(ctypes.windll.user32.GetForegroundWindow()) or None
         except Exception:
             return None
+
+    def window_state(self, wid) -> str:
+        try:
+            u = ctypes.windll.user32
+            if not u.IsWindow(wid):
+                return "gone"
+            return "minimized" if u.IsIconic(wid) else "normal"
+        except Exception:
+            return ""
 
     def active_title(self) -> str:
         try:
@@ -123,7 +139,7 @@ class WindowsBackend(Backend):
         import win_uia
         found = win_uia.lookup(h, pid.value, a11y_url.is_browser(exe))
         return replace(info, selection=found["marked"], url=found["url"],
-                       url_source="addressbar" if found["url"] else "")
+                       url_source="addressbar" if found["url"] else "", editable=found["editable"])
 
 
 def program_name(pid) -> str:
@@ -170,6 +186,20 @@ class X11Backend(Backend):
             return int(out) if out.isdigit() else None
         except Exception:
             return None
+
+    def window_state(self, wid) -> str:
+        """Minimized is _NET_WM_STATE_HIDDEN (EWMH, set by GNOME, KDE, Xfce …),
+        read with xprop (x11-utils); a window that is no more: BadWindow."""
+        if not shutil.which("xprop"):
+            return ""
+        try:
+            r = subprocess.run(["xprop", "-id", str(int(wid)), "_NET_WM_STATE"], capture_output=True, text=True,
+                               timeout=CALL_TIMEOUT)
+        except Exception:
+            return ""
+        if r.returncode != 0:
+            return "gone" if "BadWindow" in r.stderr else ""
+        return "minimized" if "_NET_WM_STATE_HIDDEN" in r.stdout else "normal"
 
     def active_title(self) -> str:
         if not shutil.which("xdotool"):

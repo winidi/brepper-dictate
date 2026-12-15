@@ -11,10 +11,15 @@ the pointer on it keeps it there. The answer window shows the same as a row of
 small pictures; a click on one opens it large.
 
 A tile is (picture or None, program, title).
+
+An area of the screen comes along the same way: a double click whose second
+press is held, dragged and let go while the hotkey is held marks it
+(AreaOverlay shows the frame), and its picture goes instead of the whole
+window's. A single press drags in the window as ever.
 """
 import time
 
-from PyQt6.QtCore import QPoint, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QPoint, QRect, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QGuiApplication, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 
@@ -27,6 +32,65 @@ LABEL_H = 34
 FLASH_MS = 1200                 # the strip beside the pill after a window was added ...
 FADE_MS = 400                   # ... then fading out
 GAP = 10
+AREA_MIN = 12                   # px the pointer moves with the button down before it marks an area
+
+
+def area_rect(start: QPoint, end: QPoint, min_px: int = AREA_MIN):
+    """The area between where the left button went down and where the
+    pointer is now (global, logical px), or None while it is too small to be
+    meant: a click that wobbled."""
+    (x0, x1), (y0, y1) = sorted((start.x(), end.x())), sorted((start.y(), end.y()))
+    if x1 - x0 < min_px or y1 - y0 < min_px:
+        return None
+    return QRect(x0, y0, x1 - x0, y1 - y0)
+
+
+def area_pixels(area: QRect, screen: QRect, width: int, height: int) -> QRect:
+    """area (global, logical px) in the pixels of a picture of the whole
+    screen (width x height): a screen scaled to 150 % gives a larger picture
+    than its geometry."""
+    sx, sy = width / max(screen.width(), 1), height / max(screen.height(), 1)
+    x, y = round((area.x() - screen.x()) * sx), round((area.y() - screen.y()) * sy)
+    return QRect(x, y, round(area.width() * sx), round(area.height() * sy)).intersected(QRect(0, 0, width, height))
+
+
+class AreaOverlay(QWidget):
+    """The frame of the area being marked. Never takes focus or clicks;
+    hidden before the area is photographed."""
+
+    PAD = 3
+
+    def __init__(self):
+        flags = (Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
+                 | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowDoesNotAcceptFocus
+                 | Qt.WindowType.WindowTransparentForInput)
+        import sys
+        if sys.platform.startswith("linux"):
+            flags |= Qt.WindowType.X11BypassWindowManagerHint
+        super().__init__(None, flags)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+    def show_area(self, area: QRect):
+        g = area.adjusted(-self.PAD, -self.PAD, self.PAD, self.PAD)
+        if g != self.geometry():
+            self.setGeometry(g)
+            self.raise_()            # above a window the press raised (Brepper's own too)
+        if not self.isVisible():
+            self.show()
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        fill = QColor(theme.SIGNAL)
+        fill.setAlpha(28)
+        p.setBrush(fill)
+        p.setPen(QPen(QColor(theme.SIGNAL), 2))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5), 4, 4)
 
 
 def paint_tile(p: QPainter, rect: QRectF, tile, number: int, small: bool = False):

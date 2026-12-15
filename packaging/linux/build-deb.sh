@@ -112,7 +112,7 @@ Section: utils
 Priority: optional
 Homepage: https://github.com/winidi/dictate
 Depends: libc6 (>= 2.35), libstdc++6, libportaudio2, libasound2 | libasound2t64, libglib2.0-0 | libglib2.0-0t64, libfontconfig1, libfreetype6, libx11-6, libx11-xcb1, libxcb1, libxcb-cursor0, libxkbcommon0, libxkbcommon-x11-0, libdbus-1-3, libegl1, libgl1, openssl
-Recommends: xdotool, xclip, wtype, ydotool, libnotify-bin, pkexec | policykit-1
+Recommends: xdotool, xclip, x11-utils, wtype, ydotool, libnotify-bin, pkexec | policykit-1
 Description: Voice dictation to the keyboard, offline or through a server
  Hold a hotkey, speak, release: the text is typed where the cursor is.
  Works on X11 and Wayland. Speech recognition runs offline with the

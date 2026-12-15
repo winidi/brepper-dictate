@@ -256,6 +256,18 @@ def resolve_mode(cfg, mode: str) -> str:
     return mode
 
 
+def mode_extras(cfg, mode: str):
+    """The style sample and signature of the entry a mode name names, or
+    (None, None): then polish uses the older settings for all."""
+    mode = (mode or "").strip().lower()
+    if not mode:                       # plain written text: the style of "Written text" (pie.CLEAN_ID)
+        return (cfg.get("pie_styles") or {}).get("builtin:clean"), None
+    for m in server_modes(cfg):
+        if (m.get("name") or "").strip().lower() == mode:
+            return m.get("style"), m.get("signature")
+    return None, None
+
+
 def server_languages(cfg) -> list:
     """Languages the recognizer understands (S.4). Parakeet-primeline is German;
     a multilingual model is announced through cfg["server_languages"]."""
@@ -686,12 +698,13 @@ def create_app(cfg, tokens: TokenStore, pool: RecognizerPool, usage: Optional[Us
             polish_cfg = cfg
             if per_token.get("vocabulary"):
                 polish_cfg = dict(cfg, vocabulary=(cfg.get("vocabulary") or "") + "\n" + per_token["vocabulary"])
+            style, signature = mode_extras(cfg, mode)
             try:
                 text = polish_gate.run(
                     lambda left: polish_mod.polish(polish_cfg, raw, app_name, title, mode=resolve_mode(cfg, mode),
                                                    notes=all_notes, selection=selection,
                                                    context_before=context_before, context_after=context_after,
-                                                   timeout=left),
+                                                   timeout=left, style=style, signature=signature),
                     timeout=float(cfg.get("polish_timeout", POLISH_TIMEOUT)))
                 polished = True
             except Exception as e:

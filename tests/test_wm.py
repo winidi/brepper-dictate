@@ -279,3 +279,14 @@ def test_arcs_of_a_narrow_place_span_a_quarter_and_hold_the_place():
     x, y = at(305)                        # out past the circle, beyond the place but on its arcs
     t.abs_move(x, y)
     assert t.segment == seg and t.path == [3]
+
+
+def test_read_only_as_ui_automation_hands_it():
+    """win_uia.py: IsReadOnly of a marking comes as a VARIANT; a yes or no
+    only for VT_BOOL ("mixed" and "not supported" are objects: not known)."""
+    import win_uia
+    assert win_uia.read_only_flag(win_uia.VT_BOOL, 0xFFFF) is True
+    assert win_uia.read_only_flag(win_uia.VT_BOOL, -1) is True
+    assert win_uia.read_only_flag(win_uia.VT_BOOL, 0) is False
+    assert win_uia.read_only_flag(13, 12345) is None          # VT_UNKNOWN
+    assert win_uia.read_only_flag(0, 0) is None               # VT_EMPTY

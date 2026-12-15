@@ -894,3 +894,43 @@ def test_an_answer_that_does_not_fit_can_always_be_seen(win, app):
     win._check_fit()
     app.processEvents()
     assert win.view.verticalScrollBar().maximum() == 0      # grown to show all of it
+
+
+def test_hermes_question_is_answered_on_its_card_while_the_answer_is_still_coming(win):
+    """Hermes asks in the middle of its turn: the card's buttons work while
+    the answer is still coming, the card shows the command as it is and
+    says what the user chose."""
+    import bot
+    from PyQt6.QtCore import QUrl
+    answered, asked = [], []
+    win.approval_answered.connect(lambda fields, choice: answered.append((fields, choice)))
+    win.follow_up_requested.connect(asked.append)
+    win.show_at(screen_rect().center(), "Was habe ich heute gemacht?")
+    question = bot.Approval("python3 - <<'PY'\nprint(21*2)\nPY", "script execution via heredoc", "chatcmpl-1", "q1", 1)
+    win.add_cards([bot.approval_card(question)])
+    QApplication.processEvents()
+    shown = win.view.toPlainText()
+    assert "Hermes would like to run this" in shown and "print(21*2)" in shown and "script execution via heredoc" in shown
+    assert "Hermes is waiting for your answer." in win.status.text()
+    assert win.busy()
+    win._on_link(QUrl("brepper:say/0"))                   # "Allow once"
+    assert answered == [({"run_id": "chatcmpl-1", "request_id": "q1", "execution_generation": 1}, "once")]
+    assert asked == []                                    # no new question: the turn goes on
+    assert "Allowed" in win.view.toPlainText()
+    win._on_link(QUrl("brepper:say/1"))                   # dealt with: "Deny" does nothing now
+    assert len(answered) == 1
+
+
+def test_a_question_of_hermes_nobody_answered_says_so_when_the_turn_ends(win):
+    import bot
+    from PyQt6.QtCore import QUrl
+    answered = []
+    win.approval_answered.connect(lambda fields, choice: answered.append(choice))
+    win.show_at(screen_rect().center(), "?")
+    win.add_cards([bot.approval_card(bot.Approval("ls ~", "", "r", "q2"))])
+    win.append_text("Der Befehl wurde blockiert.")
+    win.finish()
+    QApplication.processEvents()
+    assert "Not answered" in win.view.toPlainText()
+    win._on_link(QUrl("brepper:say/1"))
+    assert answered == []

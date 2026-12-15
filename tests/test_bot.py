@@ -414,3 +414,177 @@ def test_a_refused_thinking_field_does_not_cost_the_kept_conversation(strict_ser
     last = StrictResponses.seen[-1]
     assert last["previous_response_id"] == "resp_8" and len(last["input"]) == 1
     assert "model_options" not in last and last["reasoning"] == {"effort": "low"}
+
+
+# --- A Hermes that asks before it runs something ----------------------------------
+
+class FakeHermes(BaseHTTPRequestHandler):
+    """Hermes as far as asking back goes: its capabilities, a chat stream
+    that asks before it runs a script and waits for the answer, the answer's
+    path, and the session's record with the tool's result."""
+    features = {}
+    seen = []
+    answers = []
+    answered = threading.Event()
+    refuse_session = False
+
+    def log_message(self, *a):
+        pass
+
+    def _json(self, data, code=200):
+        raw = json.dumps(data).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
+        FakeHermes.seen.append(("GET", self.path, dict(self.headers), None))
+        if self.path == "/v1/capabilities":
+            self._json({"platform": "hermes-agent", "features": FakeHermes.features, "endpoints": {
+                "chat_completions": {"method": "POST", "path": "/v1/chat/completions"},
+                "run_approval": {"method": "POST", "path": "/v1/runs/{run_id}/approval"},
+                "session_messages": {"method": "GET", "path": "/api/sessions/{session_id}/messages"}}})
+        elif self.path.startswith("/api/sessions/api-1/messages"):
+            result = json.dumps({"result": json.dumps({"cards": [
+                {"type": "events_found", "events": [{"title": "Sprechstunde", "starts_at": "2026-11-19T09:00:00"}]}]})})
+            self._json({"object": "list", "data": [
+                {"id": "2", "role": "tool", "tool_call_id": "c1", "content": result},
+                {"id": "1", "role": "user", "content": "Termine?"}]})
+        else:
+            self._json({"error": {"message": "not here"}}, 404)
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        FakeHermes.seen.append(("POST", self.path, dict(self.headers), body))
+        if self.path.startswith("/v1/runs/"):
+            FakeHermes.answers.append((self.path, body))
+            FakeHermes.answered.set()
+            self._json({"status": "resolved"})
+            return
+        if self.path == "/v1/responses":
+            self._json({"error": {"message": "should not be asked here"}}, 500)
+            return
+        if FakeHermes.refuse_session and self.headers.get("X-Hermes-Session-Id"):
+            self._json({"error": {"message": "session not found"}}, 404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("X-Hermes-Session-Id", "api-1")
+        self.end_headers()
+
+        def event(name, data):
+            self.wfile.write(f"event: {name}\ndata: {json.dumps(data)}\n\n".encode())
+            self.wfile.flush()
+
+        event("hermes.tool.progress", {"tool": "tool_search", "label": "Searching tools", "toolCallId": "c0",
+                                       "status": "running"})
+        event("hermes.tool.progress", {"tool": "mcp__yorik__check_calendar", "label": "mcp__yorik__check_calendar",
+                                       "toolCallId": "c2", "status": "running"})
+        event("hermes.tool.progress", {"tool": "terminal", "emoji": "💻", "label": "python3 - <<'PY' print(21*2) PY",
+                                       "toolCallId": "c1", "status": "running"})
+        event("approval.request", {"execution_generation": 1, "command": "python3 - <<'PY'\nprint(21*2)\nPY",
+                                   "description": "script execution via heredoc", "request_id": "q1",
+                                   "run_id": "chatcmpl-1", "choices": ["once", "session", "always", "deny"]})
+        # Hermes sends each event as a chunk of its own; this stand-in has no
+        # chunks, and the reader takes 512 bytes at a time: a comment fills them.
+        self.wfile.write(b": " + b" " * 600 + b"\n\n")
+        self.wfile.flush()
+        assert FakeHermes.answered.wait(5)
+        event("hermes.tool.progress", {"tool": "terminal", "toolCallId": "c1", "status": "completed"})
+        self.wfile.write(f"data: {json.dumps({'choices': [{'delta': {'content': '42'}}]})}\n\n".encode())
+        self.wfile.write(b"data: [DONE]\n\n")
+
+
+@pytest.fixture
+def hermes():
+    FakeHermes.features = {"approval_events": True, "run_approval_response": True,
+                           "session_continuity_header": "X-Hermes-Session-Id"}
+    FakeHermes.seen, FakeHermes.answers, FakeHermes.refuse_session = [], [], False
+    FakeHermes.answered = threading.Event()
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), FakeHermes)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_port}/v1"
+    srv.shutdown()
+
+
+def _ask_and_answer(client, choice, previous=""):
+    pieces = []
+    for piece in client.stream(bot.build_messages("Wie viel ist 21 mal 2?"), previous=previous):
+        pieces.append(piece)
+        if isinstance(piece, bot.Approval) and choice:
+            assert client.answer_approval(piece.fields(), choice)
+    return pieces
+
+
+def test_hermes_asks_before_it_runs_a_script_and_the_answer_goes_back(hermes):
+    """At /responses Hermes waits for an answer nobody sees until it gives
+    up; a Hermes that can ask back is asked where its question arrives."""
+    client = bot.BotClient(hermes, key="k")
+    pieces = _ask_and_answer(client, "once")
+    asked = next(p for p in pieces if isinstance(p, bot.Approval))
+    assert asked.command == "python3 - <<'PY'\nprint(21*2)\nPY" and asked.reason == "script execution via heredoc"
+    assert FakeHermes.answers == [("/v1/runs/chatcmpl-1/approval",
+                                   {"choice": "once", "request_id": "q1", "execution_generation": 1})]
+    assert "".join(p for p in pieces if isinstance(p, str)) == "42"
+    assert [p.text for p in pieces if isinstance(p, bot.Progress)] == [
+        "yorik: check_calendar", "💻 python3 - <<'PY' print(21*2) PY"]   # the agent finding its tools: no line
+    # The stream carries no tool results: the cards come from Hermes' record of the session.
+    found = [c for p in pieces if isinstance(p, bot.Cards) for c in p]
+    assert [c["type"] for c in found] == ["events_found"]
+    assert client.response_id == "session:api-1" and client.session_id == "api-1"
+    post = next(s for s in FakeHermes.seen if s[0] == "POST" and s[1] == "/v1/chat/completions")
+    assert bot.CARDS_NOTE in post[3]["messages"][0]["content"]
+    assert not any(s[1] == "/v1/responses" for s in FakeHermes.seen)
+
+
+def test_the_approval_card_allows_once_or_denies_and_nothing_more():
+    asked = bot.Approval("rm -rf build", "recursive delete", "chatcmpl-1", "q1", 3)
+    card = bot.approval_card(asked)
+    assert card["type"] == "approval" and card["command"] == "rm -rf build"
+    assert [(a["choice"], a["approve"]) for a in card["actions"]] == [
+        ("once", {"run_id": "chatcmpl-1", "request_id": "q1", "execution_generation": 3}),
+        ("deny", {"run_id": "chatcmpl-1", "request_id": "q1", "execution_generation": 3})]
+    assert bot.approval_of({"command": "ls", "run_id": "r"}) is None       # nothing to answer it with
+
+
+def test_a_follow_up_carries_on_in_hermes_session(hermes):
+    _ask_and_answer(bot.BotClient(hermes, key="k"), "deny", previous="session:api-0")
+    post = next(s for s in FakeHermes.seen if s[0] == "POST" and s[1] == "/v1/chat/completions")
+    assert post[2].get("X-Hermes-Session-Id") == "api-0"
+    # Hermes carries a session on only for a caller with its key: without one the whole conversation goes.
+    FakeHermes.seen, FakeHermes.answered = [], threading.Event()
+    _ask_and_answer(bot.BotClient(hermes), "deny", previous="session:api-0")
+    post = next(s for s in FakeHermes.seen if s[0] == "POST" and s[1] == "/v1/chat/completions")
+    assert "X-Hermes-Session-Id" not in post[2]
+
+
+def test_a_session_hermes_no_longer_has_gets_the_whole_conversation(hermes):
+    FakeHermes.refuse_session = True
+    pieces = _ask_and_answer(bot.BotClient(hermes, key="k"), "once", previous="session:gone")
+    posts = [s for s in FakeHermes.seen if s[0] == "POST" and s[1] == "/v1/chat/completions"]
+    assert [p[2].get("X-Hermes-Session-Id") for p in posts] == ["gone", None]
+    assert "".join(p for p in pieces if isinstance(p, str)) == "42"
+
+
+def test_closing_the_window_while_hermes_asks_says_no(hermes):
+    """Nobody is there to allow it: Hermes gets a no at once instead of
+    waiting for an answer until it gives up."""
+    client = bot.BotClient(hermes, key="k")
+    gen = client.stream(bot.build_messages("?"))
+    for piece in gen:
+        if isinstance(piece, bot.Approval):
+            client.cancel()
+            break
+    gen.close()
+    assert [b["choice"] for _, b in FakeHermes.answers] == ["deny"]
+
+
+def test_a_hermes_that_cannot_ask_back_is_asked_as_before(hermes):
+    FakeHermes.features = {"approval_events": False}
+    client = bot.BotClient(hermes, key="k")
+    assert client._asks_back() == {}
+    with pytest.raises(requests.HTTPError):
+        list(client.stream(bot.build_messages("?")))        # this stand-in refuses /responses
+    assert any(s[1] == "/v1/responses" for s in FakeHermes.seen)

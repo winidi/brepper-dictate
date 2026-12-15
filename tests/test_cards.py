@@ -116,3 +116,13 @@ def test_the_searches_of_one_answer_show_as_one_card_each_row_once():
     assert md.index("Strom 2019") < md.index("Strom 2018") < md.index("Gas 2019")   # the later searches first
     assert md.index("Documents") < md.index("Bills")                                # where the first one was
     assert found[0]["documents"][0]["doc_id"] == 1 and len(found[0]["documents"]) == 2   # nothing changed in place
+
+
+def test_hermes_question_shows_the_whole_command_in_its_own_box():
+    md = cards.to_markdown([{"type": "approval", "title": "Hermes would like to run this",
+                             "reason": "script execution via heredoc",
+                             "command": "cat <<'EOF'\n```\nnot a block of the answer\n```\nEOF"}])
+    assert "**Hermes would like to run this**" in md and "script execution via heredoc" in md
+    lines = md.split("\n")
+    assert "    cat <<'EOF'" in lines and "    not a block of the answer" in lines
+    assert "    ​```" in lines                     # no block of its own: no Copy / Insert under it

@@ -1,12 +1,16 @@
 # Builds the installers and, for a v* tag, attaches them to a GitHub release.
 #   Windows: Dictate-Setup-<version>.exe  (Inno Setup, per user, no admin)
 #   Linux:   dictate_<version>_amd64.deb and Dictate-<version>-x86_64.AppImage (built on Ubuntu 22.04)
-#   macOS:   Dictate-<version>.dmg  (arm64, unsigned unless the signing secrets exist)
+#   macOS:   not built for now: there is no Mac to test it on (packaging/macos
+#            stays; bring the job back from git history once there is one)
 # Every build runs `--selftest` (bundle complete, Parakeet model downloaded,
 # test sentence recognized). Manual runs build the artifacts without a release.
 # The feed job writes the update feed (latest.json, SHA256SUMS, SHA256SUMS.sig,
 # see docs/updates.md) for the Windows, .deb and AppImage builds, signed with
 # the UPDATE_SIGNING_KEY secret; the release carries it next to the installers.
+# The artifacts only carry the builds to the release job of the same run: they
+# are kept 3 days. Kept 90 days (the default) they filled the storage quota
+# (12 GB by 2026-12-11) and the v0.9.14 run could not upload its builds.
 name: release
 
 on:
@@ -80,6 +84,7 @@ jobs:
           name: windows
           path: packaging/dist/Dictate-Setup-*.exe
           if-no-files-found: error
+          retention-days: 3
 
   linux:
     needs: version
@@ -105,29 +110,7 @@ jobs:
             packaging/dist/linux/*.deb
             packaging/dist/linux/*.AppImage
           if-no-files-found: error
-
-  macos:
-    needs: version
-    runs-on: macos-latest   # macos-14 is no longer offered ("configuration not supported")
-    env:
-      DICTATE_VERSION: ${{ needs.version.outputs.version }}
-      MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-      # Signing/notarization run only when MACOS_SIGN_IDENTITY (and a notary
-      # profile set up in an earlier step) exist; see packaging/macos/build-macos.sh.
-      - name: Build app and dmg
-        run: PYTHON="$(which python)" bash packaging/macos/build-macos.sh "$DICTATE_VERSION"
-      - name: Selftest of the app (downloads the Parakeet model)
-        run: packaging/dist/Brepper\ Dictate.app/Contents/MacOS/Dictate --selftest
-      - uses: actions/upload-artifact@v4
-        with:
-          name: macos
-          path: packaging/dist/Dictate-*.dmg
-          if-no-files-found: error
+          retention-days: 3
 
   feed:
     needs: [version, windows, linux]
@@ -176,15 +159,11 @@ jobs:
             feed/SHA256SUMS
             feed/SHA256SUMS.sig
           if-no-files-found: error
+          retention-days: 3
 
   release:
-    needs: [version, windows, linux, macos, feed]
-    # macOS is untested and optional: a failed or cancelled macOS build does not
-    # hold back the release, its .dmg is attached when it is there.
-    if: >-
-      always() && startsWith(github.ref, 'refs/tags/v')
-      && needs.windows.result == 'success' && needs.linux.result == 'success'
-      && needs.feed.result == 'success'
+    needs: [version, windows, linux, feed]
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write

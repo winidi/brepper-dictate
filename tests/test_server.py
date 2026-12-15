@@ -367,6 +367,48 @@ def test_build_messages_notes_come_before_window_rules():
     assert msgs[0]["content"].startswith("You are a dictation editor")
 
 
+def test_an_entry_brings_its_own_style_and_signature():
+    """Style and signature belong to the entry: the server finds them by the
+    mode's name; plain written text takes the style of "Written text"; an
+    entry without them leaves polish the older settings (None)."""
+    from server.app import mode_extras
+    cfg = dict(core.DEFAULT_CONFIG, pie_styles={"builtin:clean": "Kurz und locker."},
+               polish_modes=[{"name": "Email", "instructions": "mail", "style": "Hallo du,", "signature": "Gruß\nAnna"},
+                             {"name": "Notiz", "instructions": "note"}])
+    assert mode_extras(cfg, "email") == ("Hallo du,", "Gruß\nAnna")
+    assert mode_extras(cfg, "Notiz") == (None, None)
+    assert mode_extras(cfg, "") == ("Kurz und locker.", None)
+    assert mode_extras(cfg, "Unbekannt") == (None, None)
+
+
+def test_polish_takes_the_style_and_signature_it_is_given(monkeypatch):
+    import polish
+
+    class Server:
+        def wait_ready(self, timeout=0.0):
+            return True
+
+        def error(self):
+            return ""
+
+        def chat(self, messages, max_tokens=0, timeout=0):
+            asked.append(messages)
+            return "Hallo Anna, ich komme morgen."
+
+    asked = []
+    monkeypatch.setattr(polish, "get_server", lambda cfg: Server())
+    cfg = dict(core.DEFAULT_CONFIG, polish_signature="Alter Gruß")
+    out = polish.polish(cfg, "ich komme morgen", mode="mail {signature}", style="Neu.", signature="Gruß\nBen")
+    assert out == "Hallo Anna, ich komme morgen.\n\nGruß\nBen" and "Neu." in asked[-1][0]["content"]
+    assert "{signature}" not in asked[-1][1]["content"]
+    assert polish.polish(cfg, "ich komme morgen", mode="mail", signature="").endswith("morgen.")
+    assert polish.polish(cfg, "ich komme morgen", mode="mail {signature}").endswith("Alter Gruß")   # older settings
+    msgs = polish.build_messages(dict(core.DEFAULT_CONFIG, polish_style="Alt."), "hallo", "", "", style="Neu.")
+    assert "Neu." in msgs[0]["content"] and "Alt." not in msgs[0]["content"]
+    msgs = polish.build_messages(dict(core.DEFAULT_CONFIG, polish_style="Alt."), "hallo", "", "")
+    assert "Alt." in msgs[0]["content"]                                   # older settings, nothing given
+
+
 def test_build_messages_selection_is_edit_mode():
     import polish
     msgs = polish.build_messages(core.DEFAULT_CONFIG, "kürze das", "app", "t", selection="Ein sehr langer Absatz über nichts.")
@@ -383,10 +425,10 @@ class FakePolish:
 
     @staticmethod
     def polish(cfg, text, app="", title="", mode="", notes="", selection="", context_before="", context_after="",
-               timeout=None):
+               timeout=None, style=None, signature=None):
         FakePolish.calls.append(dict(text=text, app=app, title=title, mode=mode, notes=notes, selection=selection,
                                      vocab=cfg.get("vocabulary"), context_before=context_before,
-                                     context_after=context_after, timeout=timeout))
+                                     context_after=context_after, timeout=timeout, style=style, signature=signature))
         time.sleep(FakePolish.delay)
         if FakePolish.fail:
             raise RuntimeError("model is still loading")

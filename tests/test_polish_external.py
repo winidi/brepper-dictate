@@ -73,3 +73,79 @@ def test_a_mac_gets_the_llama_cpp_build_for_its_graphics_chip(monkeypatch):
     assert polish._ASSETS[("darwin", "metal")][0].startswith(f"llama-{polish.LLAMA_BUILD}-bin-macos-")
     assert polish.server_command(polish.Path("s"), polish.Path("m"), 1, "auto", 4)[polish.server_command(
         polish.Path("s"), polish.Path("m"), 1, "auto", 4).index("-ngl") + 1] == "all"
+
+
+class Thinker(BaseHTTPRequestHandler):
+    """Like a model on OpenRouter that must think first (GLM-5.3-Flash):
+    thinking takes 400 tokens, so with less nothing but thoughts comes back.
+    small_context: like vLLM with a short context, a budget past 2048 is refused."""
+    seen = []
+    small_context = False
+
+    def log_message(self, *a):
+        pass
+
+    def _send(self, code, body):
+        data = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        self._send(200, {"data": [{"id": "z-ai/glm-5.3-flash"}]})
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        budget = body.get("max_tokens")
+        Thinker.seen.append(budget)
+        if Thinker.small_context and budget > 2048:
+            self._send(400, {"error": {"message": f"max_tokens {budget} is too large: the context length is 4096"}})
+            return
+        if budget < 400:
+            self._send(200, {"choices": [{"finish_reason": "length",
+                                          "message": {"content": None, "reasoning": "Let me think…"}}]})
+            return
+        self._send(200, {"choices": [{"finish_reason": "stop",
+                                      "message": {"content": "Sauberer Satz.", "reasoning": "Let me think…"}}]})
+
+
+@pytest.fixture
+def thinker():
+    Thinker.seen, Thinker.small_context = [], False
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Thinker)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_port}/v1"
+    srv.shutdown()
+
+
+def test_a_model_that_must_think_first_gets_room_for_it(thinker):
+    s = polish.ExternalServer(thinker, "", "")
+    assert s.chat([{"role": "user", "content": "x"}], 228, 5) == "Sauberer Satz."
+    assert Thinker.seen == [polish.EXTERNAL_MIN_TOKENS]
+
+
+def test_a_server_with_a_small_context_gets_the_tight_budget_after_all(thinker):
+    Thinker.small_context = True
+    s = polish.ExternalServer(thinker, "", "")
+    assert s.chat([{"role": "user", "content": "x"}], 500, 5) == "Sauberer Satz."
+    assert Thinker.seen == [polish.EXTERNAL_MIN_TOKENS, 500]
+
+
+def test_only_thoughts_and_no_text_is_said_plainly():
+    data = {"choices": [{"finish_reason": "length", "message": {"content": None, "reasoning": "hmm"}}]}
+    with pytest.raises(RuntimeError, match="only thought"):
+        polish.answer_text(data)
+    data = {"choices": [{"finish_reason": "length", "message": {"content": "<think>still at it"}}]}
+    with pytest.raises(RuntimeError, match="only thought"):
+        polish.answer_text(data)
+
+
+def test_an_answer_cut_off_is_not_typed():
+    data = {"choices": [{"finish_reason": "length", "message": {"content": "Der Anfang des"}}]}
+    with pytest.raises(RuntimeError, match="cut off"):
+        polish.answer_text(data)
+    done = {"choices": [{"finish_reason": "stop", "message": {"content": "<think>x</think>Fertig."}}]}
+    assert polish.answer_text(done) == "<think>x</think>Fertig."
+    assert polish._clean(polish.answer_text(done)) == "Fertig."

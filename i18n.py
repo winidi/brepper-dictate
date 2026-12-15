@@ -82,13 +82,15 @@ DE = {
     "Transcription": "Erkennung",
     "Written text": "Schrifttext",
     "{label} API key:": "{label} API-Key:",
-    "Runs entirely offline on your CPU. Models: parakeet-primeline (German) or NVIDIA "
-    "Parakeet TDT 0.6B v3 (25 languages, it finds the language itself), each ~650 MB, "
-    "CC-BY-4.0. Attribution: primeline · NVIDIA · "
+    "Runs entirely offline on your CPU. Models: parakeet-primeline (German), NVIDIA "
+    "Parakeet TDT 0.6B v3 (25 languages, it finds the language itself), and for English "
+    "alone Parakeet TDT 0.6B v2 (fewer mistakes) or Parakeet TDT 110M (about three times as "
+    "fast), 480 to 670 MB, CC-BY-4.0. Attribution: primeline · NVIDIA · "
     "<a href='https://github.com/k2-fsa/sherpa-onnx'>k2-fsa/sherpa-onnx</a>.":
-        "Läuft komplett offline auf der CPU. Modelle: parakeet-primeline (Deutsch) oder NVIDIA "
-        "Parakeet TDT 0.6B v3 (25 Sprachen, erkennt die Sprache selbst), je ~650 MB, "
-        "CC-BY-4.0. Nennung: primeline · NVIDIA · "
+        "Läuft komplett offline auf der CPU. Modelle: parakeet-primeline (Deutsch), NVIDIA "
+        "Parakeet TDT 0.6B v3 (25 Sprachen, erkennt die Sprache selbst) und nur für Englisch "
+        "Parakeet TDT 0.6B v2 (weniger Fehler) oder Parakeet TDT 110M (etwa dreimal so "
+        "schnell), 480 bis 670 MB, CC-BY-4.0. Nennung: primeline · NVIDIA · "
         "<a href='https://github.com/k2-fsa/sherpa-onnx'>k2-fsa/sherpa-onnx</a>.",
     "Runs entirely offline on your CPU. Model: parakeet-primeline "
     "(German, ~640 MB, CC-BY-4.0). Attribution: primeline · NVIDIA · "
@@ -102,7 +104,7 @@ DE = {
         "Einen kostenlosen Groq-API-Key gibt es auf <a href='https://console.groq.com'>console.groq.com</a>.",
     "sherpa-onnx not installed — run: pip install sherpa-onnx huggingface_hub":
         "sherpa-onnx ist nicht installiert — ausführen: pip install sherpa-onnx huggingface_hub",
-    "Download model (~640 MB)": "Modell herunterladen (~640 MB)",
+    "Download model (~{mb} MB)": "Modell herunterladen (~{mb} MB)",
     "Installed and ready.": "Installiert und bereit.",
     "Re-download model": "Modell erneut herunterladen",
     "Not installed.": "Nicht installiert.",
@@ -244,14 +246,196 @@ DE = {
         "Direkt an der Schreibmarke eintippen",
     "Answer:":
         "Antwort:",
+    "No answer: done in the background, a short message":
+        "Keine Antwort: im Hintergrund erledigen, kurze Meldung",
+    "For every skill ticked here. Each entry can be changed later.":
+        "Für alle hier angehakten Skills. Jeder Eintrag lässt sich später ändern.",
+    "{entry}: done.":
+        "{entry}: erledigt.",
+    "{entry}: sent \"{words}\".":
+        "{entry}: „{words}“ gesendet.",
+    "{entry}: sent.":
+        "{entry}: gesendet.",
+    # --- webhooks pasted or dropped in (webhook_dialog.py, webhook_import.py) ---
+    "+ Webhooks …": "+ Webhooks …",
+    # --- the quick way: a webhook on the clipboard, an empty place of the circle (gui.py) ---
+    "+ Webhook": "+ Webhook",
+    "Webhook": "Webhook",
+    "That place is taken now. Nothing was added.": "Der Platz ist inzwischen belegt. Es wurde nichts hinzugefügt.",
+    "New entry \"{name}\" in {tile}. Let go on it and the webhook goes off.":
+        "Neuer Eintrag „{name}“ in {tile}. Darauf loslassen löst den Webhook aus.",
+    "New entry \"{name}\" in the circle. Let go on it and the webhook goes off.":
+        "Neuer Eintrag „{name}“ im Kreis. Darauf loslassen löst den Webhook aus.",
+    "Entries from your webhooks: paste their addresses or drop a workflow (Home Assistant, n8n, Node-RED …).":
+        "Einträge aus deinen Webhooks: Adressen einfügen oder einen Workflow hineinziehen "
+        "(Home Assistant, n8n, Node-RED …).",
+    "Webhooks": "Webhooks",
+    "Paste the addresses of your webhooks, one a line, with a name in front if you like. Or drop a file here: "
+    "an n8n workflow, a Node-RED flow, Home Assistant automations. Each webhook becomes an entry: what you say "
+    "goes to it.":
+        "Füge die Adressen deiner Webhooks ein, eine pro Zeile, gern mit einem Namen davor. Oder zieh eine Datei "
+        "hierher: einen n8n-Workflow, einen Node-RED-Flow, Home-Assistant-Automationen. Jeder Webhook wird ein "
+        "Eintrag: Was du sagst, geht an ihn.",
+    "Lamp on: http://192.168.0.20:8123/api/webhook/…": "Licht an: http://192.168.0.20:8123/api/webhook/…",
+    "Open a file …": "Datei öffnen …",
+    "Workflows and automations (*.json *.yaml *.yml *.txt);;All files (*)":
+        "Workflows und Automationen (*.json *.yaml *.yml *.txt);;Alle Dateien (*)",
+    "Read: {files}": "Gelesen: {files}",
+    "What it does": "Was er tut",
+    "Double-click a name to change it.": "Doppelklick auf einen Namen ändert ihn.",
+    "As suggested for each": "Wie jeweils vorgeschlagen",
+    "For every webhook ticked here. Each entry can be changed later.":
+        "Für jeden hier angehakten Webhook. Jeder Eintrag lässt sich später ändern.",
+    "Nothing found yet.": "Noch nichts gefunden.",
+    "answer window": "Antwortfenster",
+    "typed in": "getippt",
+    "short message": "kurze Meldung",
+    "Answer: {how}": "Antwort: {how}",
+    "Webhook {n}": "Webhook {n}",
+    "{server}: address missing above": "{server}: Adresse fehlt oben",
+    "Already on your circle.": "Schon in deinem Kreis.",
+    "Already on your circle as \"{name}\".": "Schon in deinem Kreis als „{name}“.",
+    "Already on your circle: {names}.": "Schon in deinem Kreis: {names}.",
+    "Nothing new to add.": "Nichts Neues hinzuzufügen.",
+    "{server} runs at:": "{server} läuft unter:",
+    "Look in the network": "Im Netz suchen",
+    "Taken from your other addresses for {server}.": "Übernommen von deinen anderen Adressen für {server}.",
+    "Looking for {server} in your network …": "Suche {server} in deinem Netz …",
+    "Found in your network: {where}.": "In deinem Netz gefunden: {where}.",
+    "Not found in your network. Enter the address you open {server} with in the browser, like {example}.":
+        "Nicht in deinem Netz gefunden. Trag die Adresse ein, mit der du {server} im Browser öffnest, "
+        "etwa {example}.",
+    "{n} ticked. They go into a new tile, up to eight; the rest wait below the circle.":
+        "{n} angehakt. Sie kommen in eine neue Kachel, bis zu acht; die übrigen warten unter dem Kreis.",
+    "Your text model is naming them …": "Dein Textmodell benennt sie …",
+    "Without a text model (Settings > Written text) the names are yours to give.":
+        "Ohne Textmodell (Einstellungen > Schrifttext) gibst du die Namen selbst.",
+    "This is n8n's test address: it works only while the workflow listens for a test. Use its production address.":
+        "Das ist die Test-Adresse von n8n: Sie geht nur, solange der Workflow auf einen Test wartet. Nimm die "
+        "Production-Adresse.",
+    "It listens for GET only: set its HTTP method to POST in n8n.":
+        "Er hört nur auf GET: Stell in n8n die HTTP-Methode auf POST.",
+    "The workflow is off: switch it on in n8n, or the address answers 404.":
+        "Der Workflow ist aus: Schalte ihn in n8n ein, sonst antwortet die Adresse mit 404.",
+    "It listens for {method} only: set it to POST in Node-RED.":
+        "Er hört nur auf {method}: Stell ihn in Node-RED auf POST.",
+    # --- a webhook as an entry (webhook.py) ---------------------------------
+    "Webhook (Home Assistant, n8n, Node-RED …)":
+        "Webhook (Home Assistant, n8n, Node-RED …)",
+    "Sends \"{words}\" to this address and shows what came back.":
+        "Schickt „{words}“ an diese Adresse und zeigt, was zurückkommt.",
+    "Test from Brepper":
+        "Test von Brepper",
+    "Paste the webhook's address. Until it has one, the entry stays off the circle.":
+        "Füge die Adresse des Webhooks ein. Bis dahin bleibt der Eintrag aus dem Kreis.",
+    "The address must start with http:// or https://.":
+        "Die Adresse muss mit http:// oder https:// beginnen.",
+    "Your words go there as JSON, with the window you said them in: text, entry, instructions, app, title, "
+    "url, selection, session_id. Home Assistant sends nothing back: choose \"No answer\". The full guide has "
+    "examples for Home Assistant and n8n.":
+        "Deine Worte gehen als JSON dorthin, mit dem Fenster, in dem du sie gesagt hast: text, entry, instructions, "
+        "app, title, url, selection, session_id. Home Assistant schickt nichts zurück: wähle „Keine Antwort“. "
+        "Beispiele für Home Assistant und n8n stehen in der Anleitung.",
+    "Sending …":
+        "Wird gesendet …",
+    "Did not arrive: {err}":
+        "Nicht angekommen: {err}",
+    "Arrived. It sent back: {reply}":
+        "Angekommen. Zurück kam: {reply}",
+    "Arrived. It sent no text back (Home Assistant never does: look at the automation's trace there).":
+        "Angekommen. Es kam kein Text zurück (bei Home Assistant nie: schau dort in die Traces der Automation).",
+    "{entry}: sent. No text came back to type.":
+        "{entry}: gesendet. Es kam kein Text zum Eintippen zurück.",
+    "The entry \"{entry}\" no longer sends to a webhook.":
+        "Der Eintrag „{entry}“ schickt nicht mehr an einen Webhook.",
+    "the webhook address must start with http:// or https://":
+        "die Webhook-Adresse muss mit http:// oder https:// beginnen",
+    "{host} did not answer in time":
+        "{host} hat nicht rechtzeitig geantwortet",
+    "{host} cannot be reached":
+        "{host} ist nicht erreichbar",
+    "Sent to {host}. It sent no text back.":
+        "An {host} gesendet. Es kam kein Text zurück.",
+    "{entry}: {agent} did not do it ({err}).":
+        "{entry}: {agent} hat es nicht erledigt ({err}).",
+    " Your words are in the history.":
+        " Deine Worte stehen im Verlauf.",
+    "Entry":
+        "Eintrag",
     "Remove this entry":
         "Diesen Eintrag entfernen",
+    "Tile":
+        "Kachel",
+    "+ Tile":
+        "+ Kachel",
+    "A place that opens a circle of its own, with up to eight entries.":
+        "Ein Platz, der einen eigenen Kreis öffnet, mit bis zu acht Einträgen.",
+    "Remove this tile":
+        "Diese Kachel entfernen",
+    "Back to the circle":
+        "Zurück zum Kreis",
+    "+ Skills …":
+        "+ Skills …",
+    "Entries from the skills of your agents (Claude Code, Hermes, Pi).":
+        "Einträge aus den Skills deiner Agenten (Claude Code, Hermes, Pi).",
+    "Skills of your agents":
+        "Skills deiner Agenten",
+    "Tick skills to put them on the circle. Each becomes an entry: what you say goes to "
+    "the agent, which uses that skill.":
+        "Hak Skills an, um sie in den Kreis zu legen. Jeder wird ein Eintrag: Was du sagst, geht an den "
+        "Agenten, und der nutzt diesen Skill.",
+    "Agent:":
+        "Agent:",
+    "Search skills …":
+        "Skills suchen …",
+    "Looking for skills …":
+        "Suche Skills …",
+    "Add":
+        "Hinzufügen",
+    "No agent with skills was found on this computer (Claude Code, Hermes, Pi).":
+        "Auf diesem Computer wurde kein Agent mit Skills gefunden (Claude Code, Hermes, Pi).",
+    "{agent} has no skills yet.":
+        "{agent} hat noch keine Skills.",
+    "Nothing ticked yet.":
+        "Noch nichts angehakt.",
+    "{n} ticked. They go onto the empty places of \"{tile}\" ({free} free); the rest wait below the circle.":
+        "{n} angehakt. Sie kommen auf die freien Plätze von „{tile}“ ({free} frei); der Rest wartet unter dem Kreis.",
+    "{n} ticked. They go into a new tile named after the agent, up to eight; the rest wait below the circle.":
+        "{n} angehakt. Sie kommen in eine neue Kachel mit dem Namen des Agenten, bis zu acht; der Rest wartet "
+        "unter dem Kreis.",
+    "Hermes is on this computer, but \"Ask your bot\" goes to another server. Choose Hermes in "
+    "Settings > Bot to use its skills.":
+        "Hermes ist auf diesem Computer, aber „Frag deinen Bot“ geht an einen anderen Server. Wähl Hermes unter "
+        "Einstellungen > Bot, um seine Skills zu nutzen.",
+    "Switch on Claude Code in Settings > Bot to use these.":
+        "Schalte Claude Code unter Einstellungen > Bot ein, um diese zu nutzen.",
+    "Switch on Pi in Settings > Bot to use these.":
+        "Schalte Pi unter Einstellungen > Bot ein, um diese zu nutzen.",
+    "This Hermes does not list its skills. Hermes 0.23.6 or newer does: update it there with \"hermes update\".":
+        "Dieser Hermes listet seine Skills nicht auf. Ab Hermes 0.23.6 geht das: aktualisier ihn dort mit "
+        "„hermes update“.",
+    "The server at {url} wants its API key: enter it under API key.":
+        "Der Server unter {url} will seinen API-Key: trag ihn unter API-Key ein.",
+    "The server at {url} did not accept the API key.":
+        "Der Server unter {url} hat den API-Key nicht angenommen.",
+    "The area marked could not be photographed.":
+        "Der markierte Bereich ließ sich nicht fotografieren.",
+    "Use your skill \"{skill}\" for what follows.":
+        "Nutze deinen Skill „{skill}“ für das Folgende.",
+    "A tile: a circle of its own with up to eight entries. While dictating, rest on it or click it "
+    "and its circle opens around the pointer; out of that circle, the circle comes back. Drag entries "
+    "onto its places above.":
+        "Eine Kachel: ein eigener Kreis mit bis zu acht Einträgen. Beim Diktieren kurz darauf bleiben oder "
+        "sie anklicken, dann öffnet sich ihr Kreis um den Mauszeiger; aus diesem Kreis hinaus kommt der Kreis "
+        "zurück. Zieh Einträge oben auf ihre Plätze.",
     "Translates what you said into {language}, with the written-text model.":
         "Übersetzt das Gesagte auf {language}, mit dem Schreibhilfe-Modell.",
     "Your bot (Hermes, Ollama …)":
         "Dein Bot (Hermes, Ollama …)",
-    "Click an entry to see what it does. Your own entries can go to the written-text model or to one of your agents.":
-        "Klick auf einen Eintrag, um zu sehen, was er tut. Eigene Einträge können an das Schreibhilfe-Modell oder an einen deiner Agenten gehen.",
+    "Click an entry to see what it does. Your own entries can go to the written-text model, to one of your agents or to a webhook.":
+        "Klick auf einen Eintrag, um zu sehen, was er tut. Eigene Einträge können an das Schreibhilfe-Modell, an einen deiner Agenten oder an einen Webhook gehen.",
+    "Optional: goes to the webhook as \"instructions\", for a flow that reads it.":
+        "Optional: geht als „instructions“ an den Webhook, für einen Flow, der das liest.",
     "empty answer":
         "leere Antwort",
     "{agent} (not set up)":
@@ -286,6 +470,16 @@ DE = {
     "Always allow": "Immer erlauben",
     "Allowed, go on.": "Erlaubt, mach weiter.",
     "Allowed": "Erlaubt",
+    "Hermes would like to run this": "Hermes möchte das ausführen",
+    "Hermes asks because: {why}": "Hermes fragt, weil: {why}",
+    "Deny": "Ablehnen",
+    "Denied": "Abgelehnt",
+    "Not answered": "Nicht beantwortet",
+    "Hermes is waiting for your answer.": "Hermes wartet auf deine Antwort.",
+    "Hermes no longer waited for this answer.": "Hermes hat auf diese Antwort nicht mehr gewartet.",
+    "Hermes wanted to run something and was told no: typed entries cannot ask. Ask in the answer window to allow it.":
+        "Hermes wollte etwas ausführen und hat ein Nein bekommen: Einträge, die direkt tippen, können nicht nachfragen. "
+        "Frag im Antwortfenster, um es zu erlauben.",
     "Continue in terminal": "Im Terminal weiter",
     "Opens this conversation in a terminal, with everything said so far.":
         "Öffnet dieses Gespräch in einem Terminal, mit allem, was bisher gesagt wurde.",
@@ -536,6 +730,10 @@ DE = {
         "Schließt dieses Fenster und fügt die Antwort dort ein, wo der Cursor war.",
     "Closes this window and inserts the draft where the cursor was.":
         "Schließt dieses Fenster und fügt den Entwurf dort ein, wo der Cursor war.",
+    "Inserts the text where your text cursor was last: click into the field it should go to first. The text "
+    "stays on the clipboard too.":
+        "Fügt den Text dort ein, wo dein Textcursor zuletzt war: Klick vorher in das Feld, in das er soll. Der "
+        "Text bleibt auch in der Zwischenablage.",
     "Closes this window and inserts only this text where the cursor was.":
         "Schließt dieses Fenster und fügt nur diesen Text dort ein, wo der Cursor war.",
     "Copies only this text.": "Kopiert nur diesen Text.",
@@ -587,6 +785,8 @@ DE = {
     "whisper-1 (classic)": "whisper-1 (klassisch)",
     "The server's model (Parakeet, CPU)": "Das Modell des Servers (Parakeet, CPU)",
     "parakeet-primeline (German, int8)": "parakeet-primeline (Deutsch, int8)",
+    "Parakeet v2 (English only, fewer mistakes, int8)": "Parakeet v2 (nur Englisch, weniger Fehler, int8)",
+    "Parakeet 110M (English only, about 3x as fast)": "Parakeet 110M (nur Englisch, etwa 3x so schnell)",
 
     # --- Settings: written-text tab ---------------------------------------
     "Written text through the modes of the pie menu (without a mode the dictation is typed as spoken)":
@@ -649,6 +849,47 @@ DE = {
         "So schreibst du — ein paar eigene Texte einfügen (optional):",
     "Your own messages, posts or mails. The model matches this voice.":
         "Eigene Nachrichten, Beiträge oder Mails. Das Modell übernimmt diesen Ton.",
+    "Search entries …": "Einträge suchen …",
+    "No entry matches.": "Kein Eintrag passt.",
+    "Built in": "Eingebaut",
+    "Click an entry to see what it does.": "Klick auf einen Eintrag, um zu sehen, was er tut.",
+    "a place that opens a circle of its own": "ein Platz, der einen eigenen Kreis öffnet",
+    "from Claude Code, Hermes, Pi": "aus Claude Code, Hermes, Pi",
+    "Home Assistant, n8n, Node-RED": "Home Assistant, n8n, Node-RED",
+    "Signature": "Signatur",
+    "optional: one or two texts of your own": "optional: ein, zwei eigene Texte",
+    "added word for word at the end": "wird wörtlich angehängt",
+    "Optional: \"Ask your bot\" in the circle sends a spoken question to your own assistant, together with the program and window title you were in and any marked text, and shows the answer at the pointer.":
+        "Optional: „Frag deinen Bot“ im Kreis schickt eine gesprochene Frage an deinen eigenen Assistenten, zusammen mit dem Programm und Fenstertitel, in dem du warst, und markiertem Text, und zeigt die Antwort am Mauszeiger.",
+    "Your agents":
+        "Deine Agenten",
+    "Your bot":
+        "Dein Bot",
+    "Hermes or another service with an OpenAI-compatible chat API: Open WebUI, LiteLLM, LM Studio, Ollama, n8n. Without a URL there is no bot and nothing is sent.":
+        "Hermes oder ein anderer Dienst mit OpenAI-kompatibler Chat-Schnittstelle: Open WebUI, LiteLLM, LM Studio, Ollama, n8n. Ohne URL gibt es keinen Bot und es wird nichts gesendet.",
+    "Your own Claude Code, with your Claude login.":
+        "Dein eigenes Claude Code, mit deiner Claude-Anmeldung.",
+    "Your own Pi (pi.dev), with the model you set up for it.":
+        "Dein eigenes Pi (pi.dev), mit dem Modell, das du dort eingerichtet hast.",
+    "In \"Ask your bot\"":
+        "In „Frag deinen Bot“",
+    "on this computer":
+        "auf diesem PC",
+    "not installed":
+        "nicht installiert",
+    "set up":
+        "eingerichtet",
+    "not set up":
+        "nicht eingerichtet",
+    "connected":
+        "verbunden",
+    "Also running on this computer:":
+        "Außerdem läuft auf diesem PC:",
+    "Not found on this computer. Install it from pi.dev, set up a model once by typing pi in a terminal, then click Look again.":
+        "Auf diesem PC nicht gefunden. Installier es von pi.dev, richte einmal ein Modell ein, indem du pi im Terminal eingibst, und klick dann auf „Erneut suchen“.",
+    "Per window": "Pro Fenster",
+    "one line each, \"word in window title = instructions\"; \"* = ...\" is the default":
+        "eine Zeile je Ziel: „Wort im Fenstertitel = Anweisung“; „* = …“ ist der Standard",
     "Per window — one line each, \"word in window title = instructions\"; \"* = ...\" is the default:":
         "Pro Fenster — eine Zeile je Ziel, \"Wort im Fenstertitel = Anweisung\"; \"* = ...\" ist der Standard:",
     "The word on the left is looked for in the title and program name of the\n"
@@ -721,6 +962,13 @@ DE = {
     "Last transcription:": "Letzte Erkennung:",
     "Show window": "Fenster anzeigen",
     "Written text (polish)": "Schrifttext (Aufbereitung)",
+    "Pause (tap the hotkey twice)": "Pause (Taste zweimal tippen)",
+    "Last dictation": "Letztes Diktat",
+    "A place counts only after a short rest on it (it fills, a quarter second)":
+        "Ein Platz zählt erst nach kurzem Verweilen darauf (er füllt sich, eine Viertelsekunde)",
+    "Paused. Tap the hotkey twice to go on.": "Pausiert. Taste zweimal tippen, um weiterzumachen.",
+    "Paused": "Pausiert",
+    "On again": "Wieder an",
     "Quit": "Beenden",
     "Polishing...": "Aufbereiten...",
     "Polishing is on but not installed — open Settings": "Schrifttext ist an, aber nicht installiert — Einstellungen öffnen",
@@ -736,6 +984,17 @@ DE = {
         "Aufnahme nach {held}s abgebrochen — eine andere Taste oder Maustaste wurde gedrückt",
     "Discarded (held {dur}s)": "Verworfen ({dur}s gehalten)",
     "Verbatim": "Wörtlich",
+    "Centre:": "Mitte:",
+    "the model only thought and wrote no text: choose one that need not think first":
+        "das Modell hat nur nachgedacht und keinen Text geschrieben: nimm eins, das nicht erst nachdenken muss",
+    "the model's answer was cut off": "die Antwort des Modells wurde abgeschnitten",
+    "Marked text left as it was: {err}": "Markierter Text bleibt, wie er war: {err}",
+    "What letting go without a move gives. With written text there, put \"Verbatim\" on a place of the circle to keep it one move away.":
+        "Was beim Loslassen ohne Bewegung kommt. Steht dort Schrifttext, leg „Wörtlich“ auf einen Platz im "
+        "Kreis, dann bleibt es eine Bewegung entfernt.",
+    "Types what you said as spoken, on one line, without a model. For when the centre gives written text (Centre, above).":
+        "Tippt das Gesagte wörtlich, auf einer Zeile, ohne Modell. Für den Fall, dass die Mitte Schrifttext "
+        "gibt (Mitte, oben).",
     "{n} windows": "{n} Fenster",
     "1 window": "1 Fenster",
     "Window": "Fenster",
@@ -780,7 +1039,7 @@ DE = {
     # --- core / polish / local_stt messages ----------------------------------
     "Typing failed ({tool} exit {code})": "Tippen fehlgeschlagen ({tool} Exit {code})",
     "Typing failed ({err})": "Tippen fehlgeschlagen ({err})",
-    "Downloading model (~640 MB, one-time) ...": "Lade Modell herunter (~640 MB, einmalig) ...",
+    "Downloading model (~{mb} MB, one-time) ...": "Lade Modell herunter (~{mb} MB, einmalig) ...",
     "Model downloaded.": "Modell heruntergeladen.",
     "Unpacking {asset} ...": "Entpacke {asset} ...",
     "{label}: connection lost, resuming ...": "{label}: Verbindung verloren, setze fort ...",
@@ -800,6 +1059,12 @@ DE = {
     "Insert text by:": "Text einfügen per:",
     "Paste": "Einfügen",
     "Type keys": "Tasten tippen",
+    "Space after": "Leerzeichen danach",
+    "Out: the circle · Wheel: scroll · Esc: discard": "Raus: Kreis · Rad: blättern · Esc: verwerfen",
+    "While you speak: when the mouse rests, the text so far in place of the circle": "Beim Sprechen: ruht die Maus, steht statt des Kreises der Text bisher da",
+    "With speech recognition on this computer. Leave the box with the mouse and the circle is back.": "Mit der Spracherkennung auf diesem Rechner. Fährst du mit der Maus aus dem Kasten, ist der Kreis wieder da.",
+    "A space after each dictation, so the next one does not stick to its full stop.":
+        "Ein Leerzeichen nach jedem Diktat, damit das nächste nicht direkt am Punkt klebt.",
     "Puts the text on the clipboard, presses the paste shortcut of the focused\n"
     "window (Ctrl+Shift+V in terminals) and restores your clipboard afterwards.\n"
     "One key press for the whole text, so long dictations arrive at once.\n"
@@ -821,8 +1086,12 @@ DE = {
         "macOS lässt Brepper Dictate noch nicht tippen. Erlaube es unter Systemeinstellungen > Datenschutz & Sicherheit > Bedienungshilfen und starte Brepper Dictate danach neu.",
     "Pasting is not possible here ({err}); typing the text instead":
         "Einfügen geht hier nicht ({err}); der Text wird stattdessen getippt",
-    "Typing failed: neither xdotool nor ydotool is installed":
-        "Tippen fehlgeschlagen: weder xdotool noch ydotool ist installiert",
+    "Typing failed: no typing tool is installed (dotool, ydotool or xdotool)":
+        "Tippen fehlgeschlagen: kein Tipp-Programm installiert (dotool, ydotool oder xdotool)",
+    "Typed with US keys, but your keyboard is {layout}: umlauts may be missing and y/z swapped. "
+    "Install dotool, then Brepper types the right letters.":
+        "Mit US-Tasten getippt, deine Tastatur ist aber {layout}: Umlaute können fehlen, y und z vertauscht sein. "
+        "Installiere dotool, dann tippt Brepper die richtigen Buchstaben.",
 
     # --- Vocabulary ----------------------------------------------------------
     "Names and terms — one per line (optional). Fixes words the recognizer "
@@ -915,6 +1184,7 @@ DE = {
         "Jedes Diktat bleibt auf diesem Computer: Zeit, Programm, der Text wie gesprochen\n"
         "und wie geschrieben, zum Suchen, Kopieren und für die Statistik. Nichts verlässt den Rechner.",
     "History": "Verlauf",
+    "Language and history": "Sprache und Verlauf",
     "History and statistics": "Verlauf und Statistik",
     "Nothing dictated yet": "Noch nichts diktiert",
     "Copied to the clipboard": "In die Zwischenablage kopiert",
@@ -1020,6 +1290,8 @@ DE = {
     "Copy": "Kopieren",
     "Click to show the whole question": "Klicken: die ganze Frage zeigen",
     "Click to fold the question": "Klicken: die Frage einklappen",
+    "Click to show all of the marked text": "Klicken: den ganzen markierten Text zeigen",
+    "Click to fold the marked text": "Klicken: den markierten Text einklappen",
     "Copied": "Kopiert",
     "Check again": "Erneut prüfen",
     "Try again": "Nochmal versuchen",
@@ -1253,9 +1525,9 @@ DE = {
     "Connection": "Verbindung",
     "What the bot gets": "Was der Bot bekommt",
     "Hold the hotkey and move the mouse towards a place of the circle (or tap an arrow key); "
-    "let go to write there. Without a move the dictation is typed as spoken.":
+    "let go to write there. Without a move the dictation goes to the centre.":
         "Halte den Hotkey und bewege die Maus Richtung eines Platzes im Kreis (oder tippe eine "
-        "Pfeiltaste); beim Loslassen wird dort geschrieben. Ohne Bewegung kommt das Diktat wörtlich.",
+        "Pfeiltaste); beim Loslassen wird dort geschrieben. Ohne Bewegung geht das Diktat in die Mitte.",
     "The modes need a language model: set one up under \"Written text\". Until then "
     "the circle shows only \"Ask your bot\", if a bot is set up.":
         "Die Modi brauchen ein Sprachmodell: Richte es unter \"Schrifttext\" ein. Bis dahin zeigt "
@@ -1276,6 +1548,12 @@ DE = {
 
     # --- The example modes, shown in German; the model keeps the English ----
     "Translate the text into natural English.": "Übersetze den Text in natürliches Englisch.",
+    "Translate the text into natural {language}.": "Übersetze den Text in natürliches {language}.",
+    "Nothing extra: punctuation, no filler words, in your style. Add your own, e.g. \"Always use the informal du.\" or \"No dashes.\"":
+        "Nichts extra: Satzzeichen, ohne Füllwörter, in deinem Stil. Schreib eigene dazu, z. B. „Immer duzen.“ "
+        "oder „Keine Gedankenstriche.“",
+    "Goes to your agent before what you say, e.g. \"Answer in two sentences.\"":
+        "Geht vor deinen Worten an deinen Agenten, z. B. „Antworte in zwei Sätzen.“",
     "Write the dictation as a complete email in the language of the dictation (a German dictation: \"Betreff:\", \"Hallo\"; an English one: \"Subject:\", \"Hi\"): a subject line that names what the dictation is about in a few words of its own, a greeting, the body. The body contains every fact, name, date and number from the dictation and nothing else. When the dictation says who to write to (\"schreib dem Peter, dass ich morgen komme\"), that person is the recipient: greet them by name and write the message itself to them (\"Hallo Peter, ich komme morgen.\"). Use a placeholder in square brackets, like [Name], for anything else an email needs that was not said; the subject is never a placeholder. The email ends with the last sentence of the body: closing and signature are added later. {signature}":
         "Schreib das Diktat als vollständige E-Mail in der Sprache des Diktats (ein deutsches Diktat: \"Betreff:\", \"Hallo\"; ein englisches: \"Subject:\", \"Hi\"): eine Betreffzeile, die in wenigen eigenen Worten nennt, worum es im Diktat geht, eine Anrede, der Text. Der Text enthält jede Tatsache, jeden Namen, jedes Datum und jede Zahl aus dem Diktat und sonst nichts. Sagt das Diktat, an wen geschrieben wird (\"schreib dem Peter, dass ich morgen komme\"), ist diese Person der Empfänger: Sprich sie mit Namen an und schreib die Nachricht selbst an sie (\"Hallo Peter, ich komme morgen.\"). Was eine E-Mail sonst braucht, aber nicht gesagt wurde, steht als Platzhalter in eckigen Klammern, etwa [Name]; der Betreff ist nie ein Platzhalter. Die E-Mail endet mit dem letzten Satz des Textes: Grußformel und Signatur kommen später dazu. {signature}",
     "Write only the message the speaker wants to send, in the language of the dictation, in as few words as possible. Keep every fact, name, date, number and reason. Use short correct sentences; cut greetings, politeness and everything that repeats. Words like \"schreib dem Peter\" or \"sag der Anna\" name the recipient and stay out of the message, which speaks directly to that person. Examples: \"also ich wollte sagen dass ich heute leider später komme so gegen halb zehn weil die bahn ausgefallen ist\" -> \"Komme heute gegen halb zehn, die Bahn ist ausgefallen.\" | \"schreib dem jonas dass ich krank bin und er die präsentation am freitag übernehmen soll\" -> \"Ich bin krank. Übernimm bitte am Freitag die Präsentation.\" | \"sag der lena bitte ob sie mir bis montag die rechnung schicken kann\" -> \"Kannst du mir bis Montag die Rechnung schicken?\"":
@@ -1429,5 +1707,24 @@ DE = {
     "Enjoying Brepper? A star on GitHub helps others find it. See the main window.":
         "Gefällt dir Brepper? Ein Stern auf GitHub hilft anderen, es zu finden. Mehr im Hauptfenster.",
     "Star on GitHub": "Stern auf GitHub geben",
+    "Area": "Ausschnitt",
+    "Minimize": "Minimieren",
+    "Pinned: stays where it is, on other tabs and in other programs too, until you close or minimize it. "
+    "Click and it goes with its page.":
+        "Angepinnt: bleibt stehen, auch auf anderen Tabs und in anderen Programmen, bis du es schließt oder "
+        "minimierst. Klicken, und es geht mit seiner Seite.",
+    "Pinned: stays where it is, in other programs too, until you close or minimize it. "
+    "Click and it goes with its window.":
+        "Angepinnt: bleibt stehen, auch in anderen Programmen, bis du es schließt oder minimierst. "
+        "Klicken, und es geht mit seinem Fenster.",
+    "Goes with its page: away when you switch tabs, back when you are on this page again. Click to pin it.":
+        "Geht mit seiner Seite: weg, wenn du den Tab wechselst, wieder da, wenn du auf dieser Seite bist. "
+        "Klicken zum Anpinnen.",
+    "Goes with its window: away when you switch to another program, back when you are in it again. "
+    "Click to pin it.":
+        "Geht mit seinem Fenster: weg, wenn du in ein anderes Programm wechselst, wieder da, wenn du darin "
+        "bist. Klicken zum Anpinnen.",
+    "Away for now. It comes back, with the answer, when you go back to the page you asked on.":
+        "Vorerst weg. Es kommt mit der Antwort wieder, sobald du zur Seite zurückgehst, auf der du gefragt hast.",
     "No thanks": "Nein danke",
 }

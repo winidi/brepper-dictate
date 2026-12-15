@@ -38,7 +38,9 @@ fi
 echo "[1/4] Installing system packages ($DISTRO, needs sudo)..."
 # xdotool:        X11 typing and the paste shortcut
 # wtype:          Wayland typing that follows the keyboard layout (KDE, wlroots; not GNOME)
-# ydotool:        /dev/uinput typing fallback for GNOME Wayland (US layout only)
+# ydotool:        /dev/uinput typing fallback on Wayland (US layout only)
+# dotool:         /dev/uinput typing on Wayland in any layout; not in the Ubuntu/Debian
+#                 archive, so it is only suggested below
 # xclip:          clipboard for "Insert text by: Paste" on X11
 # portaudio:      runtime library for the sounddevice wheel (missing on a fresh Ubuntu desktop)
 # libxcb-cursor:  needed by the PyQt6 wheel on X11
@@ -64,6 +66,11 @@ esac
 # the text is transcribed but never typed.
 if systemctl --user cat ydotool.service >/dev/null 2>&1; then
     systemctl --user enable --now ydotool.service || true
+fi
+
+if [ "${XDG_SESSION_TYPE:-}" = "wayland" ] && ! command -v dotool >/dev/null 2>&1; then
+    echo "Note: on Wayland with a keyboard other than US, install dotool for the right letters"
+    echo "      (umlauts, y/z). Without it ydotool types US keys. https://sr.ht/~geb/dotool/"
 fi
 
 echo

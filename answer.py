@@ -32,8 +32,10 @@ import math
 import re
 import threading
 
-from PyQt6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QSize, Qt, QTimer, QUrl, QVariantAnimation, pyqtSignal
-from PyQt6.QtGui import (QColor, QDesktopServices, QImage, QPainter, QPen, QFontDatabase, QGuiApplication, QTextBlockFormat,
+from PyQt6.QtCore import (QEasingCurve, QPoint, QPointF, QPropertyAnimation, QSize, Qt, QTimer, QUrl, QVariantAnimation,
+                          pyqtSignal)
+from PyQt6.QtGui import (QColor, QDesktopServices, QImage, QPainter, QPen, QPolygonF, QFontDatabase, QGuiApplication,
+                         QTextBlockFormat,
                          QTextCharFormat, QTextCursor, QTextDocument, QTextDocumentFragment,
                          QTextFrameFormat, QTextLayout, QTextLength, QTextTableFormat)
 from PyQt6.QtWidgets import (QDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QLayout,
@@ -192,6 +194,7 @@ class QuestionLabel(QLabel):
         self._full = ""
         self.open = False
         self.cut = False
+        self.marked = False      # marked text (AnswerWindow.show_result), not a question
         self.setWordWrap(True)
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setMinimumWidth(1)
@@ -227,8 +230,12 @@ class QuestionLabel(QLabel):
         # Folded, the lines are the ones measured here: the label's own
         # wrapping differs by a few px and made a fourth line of them.
         self.setWordWrap(not folded)
-        self.setToolTip(tr("Click to show the whole question") if self.cut and not self.open
-                        else tr("Click to fold the question") if self.cut else "")
+        if self.marked:
+            self.setToolTip(tr("Click to show all of the marked text") if self.cut and not self.open
+                            else tr("Click to fold the marked text") if self.cut else "")
+        else:
+            self.setToolTip(tr("Click to show the whole question") if self.cut and not self.open
+                            else tr("Click to fold the question") if self.cut else "")
         self.setCursor(Qt.CursorShape.PointingHandCursor if self.cut else Qt.CursorShape.ArrowCursor)
         if shown != super().text():
             super().setText(shown)
@@ -246,6 +253,48 @@ class QuestionLabel(QLabel):
         super().resizeEvent(event)
         if event.oldSize().width() != event.size().width():
             self._shorten()
+
+
+class PinButton(QPushButton):
+    """The pin, top right of an answer window. On (upright, filled): the
+    window stays where it is, on other tabs and in other programs too,
+    until it is closed or minimized. Off (slanted, outlined): it goes and
+    comes with the page or window it was asked in."""
+
+    def __init__(self):
+        super().__init__()
+        self.setCheckable(True)
+        self.setFixedSize(26, 26)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setStyleSheet("QPushButton { border: none; background: transparent; }")
+        self.toggled.connect(lambda _: self.update())
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self.update()
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        on = self.isChecked()
+        colour = QColor(theme.SIGNAL if on else (theme.TEXT if self.underMouse() else theme.TEXT_MUTED))
+        p.translate(self.width() / 2, self.height() / 2 + 1)
+        if not on:
+            p.rotate(40)
+        pen = QPen(colour, 1.6)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        p.setPen(pen)
+        p.setBrush(colour if on else Qt.BrushStyle.NoBrush)
+        p.drawEllipse(QPointF(0, -6), 4, 4)                                   # the head
+        p.drawPolygon(QPolygonF([QPointF(-2.5, -2.5), QPointF(2.5, -2.5),
+                                 QPointF(5, 2), QPointF(-5, 2)]))            # the collar
+        p.drawLine(QPointF(0, 2), QPointF(0, 9))                              # the needle
+        p.end()
 
 
 class ElidedLabel(QLabel):
@@ -374,7 +423,9 @@ class AnswerWindow(QWidget):
     pending_dropped = pyqtSignal()   # "Remove" on the windows waiting for the next question
     follow_up_requested = pyqtSignal(str)   # a further question from the field at the bottom
     tools_allowed = pyqtSignal(list, bool)  # a card's "Allow once" / "Always allow": tool names, for good
+    approval_answered = pyqtSignal(dict, str)  # a Hermes question's "Allow once" / "Deny": its fields, the choice
     terminal_requested = pyqtSignal()       # "Continue in terminal": the conversation's session goes on there
+    minimize_requested = pyqtSignal()       # "Minimize": away until the window it was asked in is back in front
 
     # Carry calls from the worker thread to the GUI thread.
     _chunk = pyqtSignal(str)
@@ -414,6 +465,7 @@ class AnswerWindow(QWidget):
         self._sizing_from = None  # the size when a press at the border began: a click alone is no resize
         self._fitting = False     # the window sizes itself (_fit): not the user's resize
         self.gone = False         # closed: a worker still streaming stops (read from its thread)
+        self.plain = False        # a result shown as written, no conversation (show_result)
 
         self.card = QFrame()
         self.card.setObjectName("answerCard")
@@ -440,7 +492,17 @@ class AnswerWindow(QWidget):
         head.setContentsMargins(0, 0, 0, 0)
         self.head.setCursor(Qt.CursorShape.SizeAllCursor)
         self.head.hide()
-        v.addWidget(self.head)
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(8)
+        top.addWidget(self.head, 1)
+        # The pin: shown once the window is tied to the page or window it was asked in (gui._tie_answer).
+        self.pin_btn = PinButton()
+        self.pin_btn.hide()
+        self._follows = "page"
+        self.pin_btn.toggled.connect(self._pin_tip)
+        top.addWidget(self.pin_btn, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
+        v.addLayout(top)
         # The windows the question carried, when it carried more than one (sources.py).
         self.sources_box = QWidget()
         box = QVBoxLayout(self.sources_box)
@@ -526,6 +588,14 @@ class AnswerWindow(QWidget):
         self.close_btn = QPushButton(tr("Close"))
         self.close_btn.clicked.connect(self.close)
         buttons.addWidget(self.close_btn)
+        # Shown once the window is tied to the window it was asked in (gui.py):
+        # it comes back when that window is in front again.
+        self.minimize_btn = QPushButton(tr("Minimize"))
+        self.minimize_btn.setToolTip(tr("Away for now. It comes back, with the answer, when you go back to the "
+                                        "page you asked on."))
+        self.minimize_btn.clicked.connect(self.minimize_requested.emit)
+        self.minimize_btn.hide()
+        buttons.addWidget(self.minimize_btn)
         # The bot keeps the conversation as a session (Claude Code, Hermes): the
         # window that started it can hand it to a terminal (terminal.py).
         self.resume = None
@@ -621,6 +691,37 @@ class AnswerWindow(QWidget):
         self._fit()
         self._refit_later()
 
+    def show_result(self, pos: QPoint, name: str, marked: str, text: str, info=None):
+        """A place's result for text marked where it cannot be written over
+        (gui.py, #25): the place's name in the heading, the marked text on
+        top, the result below as plain text, Copy and Insert; no follow-up."""
+        self.plain = True
+        self.show_at(pos, marked, info)
+        # The result is what was asked for: it reads larger than the marked text above it.
+        self.question.setStyleSheet(theme.heading_css(theme.TYPE['caption'], 400) + f" color: {theme.TEXT_MUTED};"
+                                    f" border-bottom: 1px solid {theme.LINE}; padding-bottom: {theme.SPACE['m']}px;")
+        font = self.view.font()
+        font.setPixelSize(theme.TYPE['lead'])
+        self.view.setFont(font)
+        self.question.marked = True
+        self.question.setText(marked.strip())
+        if name:
+            self.head_app.setText(name)
+            self.head_app.show()
+            self.head.show()
+        for w in (self.input, self.send_btn):
+            w.hide()
+        self._text = text
+        self._state = "streaming"
+        self._breathe(False)
+        self.status.hide()
+        self.view.show()
+        self._render()
+        self._on_done()
+        self.view.setFocus()
+        self._fit()
+        self._refit_later()
+
     def start_follow_up(self, question: str, tiles=()):
         """The next turn: the conversation so far moves up, the question
         below it with the pictures that go with it (tiles, sources.py), and
@@ -703,6 +804,33 @@ class AnswerWindow(QWidget):
             box.addWidget(sources.SourceRow(tiles))
         self.sources_box.setVisible(bool(tiles))
 
+    @property
+    def pinned(self) -> bool:
+        """Stays where it is until closed or minimized (the pin), or goes with its page."""
+        return self.pin_btn.isChecked()
+
+    def set_pin(self, pinned: bool, follows: str):
+        """Show the pin, on or off. follows: what the window goes with
+        while it is off, "page" (a browser's tab) or "window"."""
+        self._follows = follows
+        self.pin_btn.setChecked(pinned)
+        self._pin_tip()
+        self.pin_btn.show()
+
+    def _pin_tip(self, *_):
+        page = self._follows == "page"
+        if self.pin_btn.isChecked():
+            tip = (tr("Pinned: stays where it is, on other tabs and in other programs too, until you close or "
+                      "minimize it. Click and it goes with its page.") if page else
+                   tr("Pinned: stays where it is, in other programs too, until you close or minimize it. "
+                      "Click and it goes with its window."))
+        else:
+            tip = (tr("Goes with its page: away when you switch tabs, back when you are on this page again. "
+                      "Click to pin it.") if page else
+                   tr("Goes with its window: away when you switch to another program, back when you are in it "
+                      "again. Click to pin it."))
+        self.pin_btn.setToolTip(tip)
+
     def _set_heading(self, info):
         app, title = window_heading(info)
         self.head.setVisible(bool(app or title))
@@ -775,7 +903,7 @@ class AnswerWindow(QWidget):
             for a in card.get("actions") or []:
                 if not isinstance(a, dict):
                     continue
-                if a.get("say"):
+                if a.get("say") or a.get("approve"):
                     a["_href"] = f"{LINK_SCHEME}:say/{len(self._actions)}"
                     a["_card_uid"] = card.get("uid")
                     self._actions.append(a)
@@ -807,6 +935,8 @@ class AnswerWindow(QWidget):
         self._cards += found
         if not cards.to_markdown(found) and not any(c.get("_shown_on") for c in found):
             return                       # none this window knows how to show
+        if any(c.get("type") == "approval" for c in found):
+            self._on_notice(tr("Hermes is waiting for your answer."))
         self.view.show()
         self._render()
         self._fit()
@@ -851,6 +981,9 @@ class AnswerWindow(QWidget):
         if self._state == "error":
             return
         self._state = "done"
+        if any(c.get("type") == "approval" and not c.get("_done") for c in self._by_uid.values()):
+            self._close_unanswered()
+            self._render()
         if self._text.strip():
             self.status.hide()           # the last step's line
         if not self._text.strip() and not cards.to_markdown(self._cards):
@@ -909,6 +1042,7 @@ class AnswerWindow(QWidget):
         self._refit_later()
 
     def _on_failed(self, message: str):
+        self._close_unanswered()
         self._state = "error"
         self._text = ""
         self._cards = []
@@ -958,6 +1092,10 @@ class AnswerWindow(QWidget):
         self.insert_btn.setEnabled(has_text)
         self.send_btn.setEnabled(self._state != "idle")     # while the answer comes it keeps the question (queue)
         self.terminal_btn.setVisible(bool(self.resume) and not self.busy())
+        if self.plain:
+            self.insert_btn.setToolTip(tr("Inserts the text where your text cursor was last: click into the field "
+                                          "it should go to first. The text stays on the clipboard too."))
+            return
         self.insert_btn.setToolTip(
             tr("Closes this window and inserts the draft where the cursor was.") if self._draft()
             else tr("Closes this window and inserts the answer where the cursor was."))
@@ -965,6 +1103,8 @@ class AnswerWindow(QWidget):
     def _draft(self) -> str:
         """The one block of the latest answer when it has exactly one fenced
         block, else ""."""
+        if self.plain:
+            return ""
         blocks = [text for kind, text, _ in split_blocks(self._text) if kind == "block"]
         return blocks[0] if len(blocks) == 1 and blocks[0].strip() else ""
 
@@ -1008,6 +1148,9 @@ class AnswerWindow(QWidget):
     def _render_document(self):
         """Show the answer: Markdown as before, each fenced block as a card
         with its own Copy and Insert links."""
+        if self.plain:
+            self.view.setPlainText(self._text)
+            return
         segments = split_blocks(self._display())
         self._blocks = [text for kind, text, _ in segments if kind == "block"]
         if not self._blocks:
@@ -1223,7 +1366,11 @@ class AnswerWindow(QWidget):
 
     def _say(self, n: int):
         """A card's button: its words go to the bot as the next question,
-        as if typed. Not while an answer is still coming."""
+        as if typed. Not while an answer is still coming, except the answer
+        to a question the bot asks in the middle of it."""
+        if 0 <= n < len(self._actions) and self._actions[n].get("approve"):
+            self._approve(self._actions[n])
+            return
         if not 0 <= n < len(self._actions) or self._actions[n].get("_closed") or self.busy() \
                 or self._state == "idle":
             return
@@ -1233,6 +1380,26 @@ class AnswerWindow(QWidget):
             self.tools_allowed.emit(list(action["allow"]), bool(action.get("always")))
             self._close_card({"type": "done", "card_uid": action.get("_card_uid"), "text": tr("Allowed")})
         self.follow_up_requested.emit(action["say"])
+
+    def _approve(self, action: dict):
+        """"Allow once" or "Deny" on Hermes' question: the answer goes to
+        Hermes, the card says what it was and loses its buttons. Only
+        while the turn that asks is still running."""
+        if action.get("_closed") or self._state not in ("waiting", "streaming"):
+            return
+        once = action.get("choice") == "once"
+        self.approval_answered.emit(dict(action["approve"]), "once" if once else "deny")
+        self._close_card({"type": "done", "card_uid": action.get("_card_uid"),
+                          "text": tr("Allowed") if once else tr("Denied")})
+        self._render()
+        self._fit()
+
+    def _close_unanswered(self):
+        """The turn is over: a question of Hermes nobody answered is gone
+        (Hermes gave up on it and did not run it)."""
+        for uid, card in list(self._by_uid.items()):
+            if card.get("type") == "approval" and not card.get("_done"):
+                self._close_card({"type": "done", "card_uid": uid, "text": tr("Not answered")})
 
     def _close_card(self, closing: dict):
         """A card is dealt with (an email went out, a deletion was

@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import QApplication  # noqa: E402
 import core  # noqa: E402
 import gui  # noqa: E402
 import history  # noqa: E402
+import pie  # noqa: E402
 import wm  # noqa: E402
 from pynput import keyboard  # noqa: E402
 
@@ -115,6 +116,9 @@ def window(app, monkeypatch, tmp_path):
     monkeypatch.setattr(gui, "_make_listener", lambda *a, **kw: FakeListener())
     # The tests move the pointer by mouse counts; the real pointer is a test of its own.
     monkeypatch.setattr(gui.pie, "follows_pointer", lambda: False)
+    # The tests press and let go in no time: no press counts as a tap here,
+    # the taps that pause Brepper are a test of their own.
+    monkeypatch.setattr(gui, "TAP_S", -1.0)
     monkeypatch.setattr(gui.polish, "active_window", lambda: ("notepad", "Untitled"))
     typed = []
     monkeypatch.setattr(core, "type_text", lambda text, app="", method="paste": typed.append(text))
@@ -162,13 +166,75 @@ def test_esc_cancels_a_toggle_recording(window, app):
     assert window.recorder.recording
 
 
+def test_two_taps_on_the_hotkey_pause_brepper_and_two_more_go_on(window, app, monkeypatch):
+    monkeypatch.setattr(gui, "TAP_S", 0.3)
+    monkeypatch.setattr(gui.pie, "use_overlay", lambda: True)
+    errors = []
+    window.bridge.error.connect(errors.append)
+    before = len(window.transcribed)
+    window.cfg["mode"] = "ptt"
+    # One tap: no dictation, and no message about it.
+    window.on_press()
+    window.on_release()
+    window._tap_end = 0.0
+    app.processEvents()
+    assert not window.paused and not window.recording_active and errors == []
+    # Two taps: paused, the tray icon and a sign beside the pointer say so.
+    for _ in range(2):
+        window.on_press()
+        window.on_release()
+    assert window.paused and not window.recorder.recording
+    assert window._pause_sign.sign == "paused" and window._pause_sign.isVisible()
+    assert window.status_label._full == "Paused. Tap the hotkey twice to go on."
+    # Paused, a long press records nothing.
+    window.on_press()
+    assert not window.recorder.recording
+    window.press_time -= 3.0
+    window.on_release()
+    # Ctrl+C and Ctrl+V are shortcuts, not taps: still paused.
+    for _ in range(2):
+        window.on_press()
+        window.on_other_press()
+        window.on_release()
+    assert window.paused
+    # A second tap too late pairs with nothing.
+    window.on_press()
+    window.on_release()
+    window._tap_end -= 1.0
+    window.on_press()
+    window.on_release()
+    assert window.paused
+    # One tap more pairs with that last one: on again, and the hotkey records.
+    window.on_press()
+    window.on_release()
+    assert not window.paused and window._pause_sign.sign == "on"
+    window.on_press()
+    assert window.recorder.recording and window.recording_active
+    window.cancel_recording()
+    app.processEvents()
+    assert len(window.transcribed) == before and errors == []
+    # Toggle: the first tap starts a recording, the second throws it away and pauses.
+    window.cfg["mode"] = "toggle"
+    window.key_held = False
+    window._tap_end = 0.0
+    window.on_press()
+    window.on_release()
+    assert window.recording_active
+    window.on_press()
+    window.on_release()
+    assert window.paused and not window.recording_active
+    app.processEvents()
+    assert len(window.transcribed) == before
+    window.set_paused(False)
+
+
 def test_dictation_lands_in_history_and_can_be_inserted_again(window, app):
     window.on_press()
     window.on_release()
     window.on_press()                 # second tap: stop and transcribe
     window.on_release()
     assert wait_for(lambda: window.typed and history.HISTORY_PATH.exists(), app)
-    assert window.typed == ["Hallo Welt, das ist ein Test."]
+    assert window.typed == ["Hallo Welt, das ist ein Test. "]
     (e,) = history.load(window.cfg)
     assert (e["text"], e["raw"], e["app"], e["title"], e["provider"], e["words"]) == \
         ("Hallo Welt, das ist ein Test.", "Hallo Welt, das ist ein Test.", "notepad", "Untitled", "groq", 6)
@@ -183,7 +249,7 @@ def test_standard_types_as_spoken_on_one_line_and_modes_polish(window, app, monk
     window.cfg["polish_enabled"] = True
     polished = []
 
-    def fake_polish(cfg, raw, *ctx, mode=""):
+    def fake_polish(cfg, raw, *ctx, mode="", **kw):
         polished.append(mode)
         return "Erstens Brot.\n\nZweitens Milch."
     monkeypatch.setattr(gui.polish, "polish", fake_polish)
@@ -192,11 +258,137 @@ def test_standard_types_as_spoken_on_one_line_and_modes_polish(window, app, monk
     # Standard (no mode): no language model, no line break (an Enter in a console).
     window._stop_and_transcribe_worker(take(), ("WindowsTerminal.exe", "Terminal"), None)
     assert wait_for(lambda: window.typed, app)
-    assert window.typed == ["Erstens Brot, zweitens Milch."] and polished == []
+    assert window.typed == ["Erstens Brot, zweitens Milch. "] and polished == []
     # A mode from the pie menu still writes.
     window._stop_and_transcribe_worker(take(), ("notepad", "x"), {"name": "Formatiert", "instructions": "Struktur."})
     assert wait_for(lambda: len(window.typed) == 2, app)
-    assert window.typed[1] == "Erstens Brot.\n\nZweitens Milch." and polished == ["Struktur."]
+    assert window.typed[1] == "Erstens Brot.\n\nZweitens Milch. " and polished == ["Struktur."]
+
+
+def test_the_centre_can_give_written_text_and_verbatim_gets_a_place(window, app, monkeypatch):
+    """#27: Settings > Circle > Centre "Written text": letting go without a
+    move polishes (on one line in a console); "Verbatim" on a place of its
+    own types as spoken."""
+    window.cfg.update(polish_enabled=True, pie_centre=pie.CENTRE_CLEAN)
+    polished = []
+
+    def fake_polish(cfg, raw, *ctx, mode="", **kw):
+        polished.append(mode)
+        return "Erstens Brot.\n\nZweitens Milch."
+    monkeypatch.setattr(gui.polish, "polish", fake_polish)
+    monkeypatch.setattr(core, "transcribe", lambda audio, c: "erstens brot zweitens milch")
+    take = lambda: (FakeStream(), [np.full((16000, 1), 8000, np.int16)])  # noqa: E731
+    assert pie.centre_label(window.cfg) == gui.tr("Written text")
+    window._stop_and_transcribe_worker(take(), ("notepad", "x"), None)
+    assert wait_for(lambda: window.typed, app)
+    assert window.typed == ["Erstens Brot.\n\nZweitens Milch. "] and polished == [""]
+    window._stop_and_transcribe_worker(take(), ("WindowsTerminal.exe", "Terminal"), None)
+    assert wait_for(lambda: len(window.typed) == 2, app)
+    assert window.typed[1] == "Erstens Brot. Zweitens Milch. "                 # a console: one line
+    verbatim = next(e for e in pie.catalog(window.cfg) if e["id"] == pie.VERBATIM_ID)
+    assert window._usable(verbatim) is verbatim
+    window._stop_and_transcribe_worker(take(), ("notepad", "x"), verbatim)
+    assert wait_for(lambda: len(window.typed) == 3, app)
+    assert window.typed[2] == "erstens brot zweitens milch " and len(polished) == 2
+    # Written text off: the centre is as spoken whatever it is set to.
+    window.cfg["polish_enabled"] = False
+    assert pie.centre_label(window.cfg) == gui.tr("Verbatim")
+    window._stop_and_transcribe_worker(take(), ("notepad", "x"), None)
+    assert wait_for(lambda: len(window.typed) == 4, app)
+    assert window.typed[3] == "erstens brot zweitens milch " and len(polished) == 2
+
+
+def test_turning_the_centre_to_written_text_puts_verbatim_in_its_place(app):
+    dlg = gui.SettingsDialog(dict(core.DEFAULT_CONFIG, polish_enabled=True))
+    assert dlg.pl_ring.slot_ids() is None and pie.CLEAN_ID in dlg.pl_ring.slots
+    bottom = dlg.pl_ring.slots.index(pie.CLEAN_ID)
+    dlg.pie_centre_box.setCurrentIndex(dlg.pie_centre_box.findData(pie.CENTRE_CLEAN))
+    v = dlg.values()
+    assert v["pie_centre"] == pie.CENTRE_CLEAN and v["pie_slots"][bottom] == pie.VERBATIM_ID
+    assert pie.CLEAN_ID not in v["pie_slots"] and dlg.pl_ring.centre_name == gui.tr("Written text")
+    dlg.pie_centre_box.setCurrentIndex(dlg.pie_centre_box.findData(pie.CENTRE_VERBATIM))
+    assert dlg.values()["pie_slots"][bottom] == pie.CLEAN_ID and dlg.pl_ring.centre_name == gui.tr("Verbatim")
+    dlg.close()
+
+
+def test_marked_text_goes_through_a_place_without_a_word(window, app, monkeypatch):
+    """#25: text marked, a translation chosen, nothing said: the marked text
+    is translated and typed over the marking, its line break kept, no space
+    added, nothing in the history. The centre leaves it alone."""
+    window.cfg["polish_enabled"] = True
+    asked, errors = [], []
+    window.bridge.error.connect(errors.append)
+
+    def fake_polish(cfg, raw, *ctx, mode="", selection="", **kw):
+        asked.append((raw, mode, selection))
+        return "Guten Morgen, alle zusammen."
+    monkeypatch.setattr(gui.polish, "polish", fake_polish)
+    heard = []
+    monkeypatch.setattr(core, "transcribe", lambda audio, c: heard.append(1) or "")
+    window.context = gui.wm.WMInfo(app_name="gedit", selection="Good morning, everyone.\n")
+    silent = lambda: (FakeStream(), [np.zeros((16000, 1), np.int16)])  # noqa: E731
+    german = {"id": "mode:Deutsch", "name": "Deutsch", "instructions": "Translate the text into natural German."}
+    window._stop_and_transcribe_worker(silent(), ("notepad", "x"), german)
+    assert wait_for(lambda: window.typed, app)
+    assert window.typed == ["Guten Morgen, alle zusammen.\n"]
+    assert asked == [("", "Translate the text into natural German.", "Good morning, everyone.\n")]
+    assert heard == []                                                     # silence is not sent to be heard
+    assert not history.HISTORY_PATH.exists()
+    # "Written text" on marked text: tidied.
+    window._stop_and_transcribe_worker(silent(), ("notepad", "x"), pie.clean_entry(window.cfg))
+    assert wait_for(lambda: len(window.typed) == 2, app)
+    assert asked[1][1] == gui.polish.MARKED_CLEAN
+    # The centre: nothing said is nothing transcribed, the marking stays.
+    window._stop_and_transcribe_worker(silent(), ("notepad", "x"), None)
+    assert wait_for(lambda: errors, app) and len(asked) == 2 and len(window.typed) == 2
+    # The model fails: the marked text stays as it was, nothing typed.
+    monkeypatch.setattr(gui.polish, "polish", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("down")))
+    window._stop_and_transcribe_worker(silent(), ("notepad", "x"), german)
+    assert wait_for(lambda: len(errors) == 2, app) and "down" in errors[1] and len(window.typed) == 2
+
+
+def test_a_marking_that_cannot_be_written_over_gets_the_result_in_a_window(window, app, monkeypatch):
+    """#25 on a web page, a PDF or in a terminal: the result cannot go over
+    the marking, so it shows in a window at the pointer (the place's name,
+    the marked text, the result) with Copy and Insert; nothing is typed."""
+    window.cfg["polish_enabled"] = True
+    monkeypatch.setattr(gui.polish, "polish", lambda *a, **kw: "Guten Morgen, alle zusammen.")
+    monkeypatch.setattr(core, "transcribe", lambda audio, c: "")
+    silent = lambda: (FakeStream(), [np.zeros((16000, 1), np.int16)])  # noqa: E731
+    german = {"id": "mode:Deutsch", "name": "Deutsch", "instructions": "Translate the text into natural German."}
+    window.context = gui.wm.WMInfo(app_name="brave", window_title="News", selection=" Good morning, everyone.\n")
+    window._stop_and_transcribe_worker(silent(), ("brave", "News"), german)
+    assert wait_for(lambda: window._results, app)
+    win = window._results[0]
+    assert window.typed == [] and not history.HISTORY_PATH.exists()
+    assert win.view.toPlainText() == "Guten Morgen, alle zusammen."
+    assert win.question.text() == "Good morning, everyone." and win.head_app.text() == "Deutsch"
+    assert win.input.isHidden() and win.send_btn.isHidden() and win.insert_btn.isEnabled()
+    win.copy_btn.click()
+    assert QApplication.clipboard().text() == "Guten Morgen, alle zusammen."
+    # Insert: where the text cursor was last. On the page itself nothing
+    # arrives, so the text stays on the clipboard as well.
+    assert "clipboard" in win.insert_btn.toolTip()
+    QApplication.clipboard().setText("copied before")
+    win.insert_btn.click()
+    assert wait_for(lambda: window.typed and QApplication.clipboard().text() != "copied before", app)
+    assert window.typed == ["Guten Morgen, alle zusammen."] and window._results == []
+    assert QApplication.clipboard().text() == "Guten Morgen, alle zusammen."
+
+
+def test_where_the_result_of_marked_text_goes():
+    """Over the marking where the desktop says it can be written (Windows),
+    else in a program known for written text; never in a terminal."""
+    info = gui.wm.WMInfo
+    assert gui.can_write_over(info(app_name="chrome.exe", editable=True))          # a field on a page
+    assert not gui.can_write_over(info(app_name="chrome.exe", editable=False))     # the page itself
+    assert not gui.can_write_over(info(app_name="WINWORD.EXE", editable=False))    # a document opened read-only
+    assert gui.can_write_over(info(app_name="soffice.bin"))                       # X11 cannot tell: known writer
+    assert not gui.can_write_over(info(app_name="brave"))                         # nor here: a browser
+    assert not gui.can_write_over(info(app_name="evince"))
+    assert not gui.can_write_over(info(app_name="gnome-terminal-server", editable=True))
+    assert not gui.can_write_over(info(app_name="WindowsTerminal.exe", editable=True))
+    assert not gui.can_write_over(info())
 
 
 def test_history_window_lists_searches_and_counts(window, app):
@@ -306,7 +498,8 @@ def test_every_ui_string_has_a_german_translation():
     root = Path(gui.__file__).parent
     missing = []
     for name in ("gui.py", "core.py", "polish.py", "history.py", "pie.py", "bot.py", "answer.py", "updater.py",
-                 "claude_code.py", "person_bot.py", "store_consent.py", "phone_dialog.py", "welcome.py"):
+                 "claude_code.py", "person_bot.py", "store_consent.py", "phone_dialog.py", "welcome.py",
+                 "skills.py", "skills_dialog.py", "webhook.py", "webhook_import.py", "webhook_dialog.py"):
         for n in ast.walk(ast.parse((root / name).read_text(encoding="utf-8"))):
             if (isinstance(n, ast.Call) and getattr(n.func, "id", "") == "tr" and n.args
                     and isinstance(n.args[0], ast.Constant) and n.args[0].value not in i18n.DE):
@@ -477,6 +670,214 @@ def test_the_ask_entry_turns_a_dictation_into_a_question(window, app, monkeypatc
     assert asked == ["Hallo Welt, das ist ein Test."] and not window.typed
 
 
+def test_the_ask_entry_sends_its_own_instructions_along(window, app):
+    asked = []
+    window.bridge.ask_bot.disconnect()
+    window.bridge.ask_bot.connect(lambda q, r, pic, backend, model, task: asked.append((q, task)))
+    window.on_press()
+    window.on_release()
+    window.stop_and_transcribe({"id": gui.pie.ASK_ID, "name": "Ask your bot", "instructions": "Antworte kurz."})
+    window.recording_active = False
+    assert wait_for(lambda: asked, app)
+    assert asked == [("Hallo Welt, das ist ein Test.", "Antworte kurz.")]
+
+
+class _Windows:
+    """A desktop whose windows the tests move: which is in front, which minimized."""
+    can_grab = True
+
+    def __init__(self):
+        self.active, self.states = "browser", {"browser": "normal"}
+        self.titles = {}                 # the page each window shows; none: no title
+
+    def active_window_id(self):
+        return self.active
+
+    def active_title(self):
+        return self.titles.get(self.active, "")
+
+    def window_state(self, wid):
+        return self.states.get(wid, "gone")
+
+
+def _tied_answer(window, monkeypatch, pinned=False):
+    """An answer window asked in "browser", a window known by its id only;
+    the pin off unless pinned."""
+    desk = _Windows()
+    monkeypatch.setattr(gui.wm, "get_backend", lambda: desk)
+    win = window._new_answer_window()
+    window._tie_answer(win, "browser")
+    win.pin_btn.setChecked(pinned)
+    win.show()
+    return desk, win
+
+
+def _look(window, app):
+    window._watch_answers()
+    assert wait_for(lambda: not window._watching_answers, app)
+
+
+def test_an_answer_window_is_minimized_and_restored_with_its_window(window, app, monkeypatch):
+    desk, win = _tied_answer(window, monkeypatch)
+    try:
+        assert window._answer_watch.isActive() and not win.minimize_btn.isHidden()
+        desk.active, desk.states["browser"] = "editor", "minimized"
+        _look(window, app)
+        assert not win.isVisible() and win.parked == "follow"
+        _look(window, app)                                           # still minimized: stays away
+        assert not win.isVisible()
+        desk.active, desk.states["browser"] = "browser", "normal"    # restored
+        _look(window, app)
+        assert win.isVisible() and not win.parked
+    finally:
+        win.close()
+    _look(window, app) if window._answer_watch.isActive() else None
+    assert not window._answer_watch.isActive()                       # nothing left to look after
+
+
+def test_minimize_sends_the_answer_window_away_until_its_window_is_in_front_again(window, app, monkeypatch):
+    desk, win = _tied_answer(window, monkeypatch)
+    try:
+        win._state = "done"
+        win.minimize_btn.click()
+        assert not win.isVisible() and win.parked == "manual"
+        _look(window, app)                                           # the focus fell back on the browser
+        assert not win.isVisible()
+        desk.active = "terminal"                                     # working elsewhere
+        _look(window, app)
+        assert not win.isVisible()
+        desk.active = "browser"                                      # back in the window asked in
+        _look(window, app)
+        assert not win.isVisible()                                   # a moment: maybe only passing through
+        _look(window, app)
+        assert win.isVisible() and not win.parked
+    finally:
+        win.close()
+
+
+def test_two_answers_from_two_pages_of_one_window_come_back_each_on_its_own_page(window, app, monkeypatch):
+    """Two questions on two pages (tabs) of one browser window, both sent
+    away with Minimize. Minimize on the second does not bring the first
+    back (the answer window in front then is Brepper's own, nobody left the
+    page), and only on its own page an answer comes back; it goes again
+    when its page goes, unless pinned. On a page where none was asked none
+    comes, and a title not read changes nothing."""
+    desk = _Windows()
+    monkeypatch.setattr(gui.wm, "get_backend", lambda: desk)
+    desk.titles["browser"] = "Seite eins - Brave"
+    a = window._new_answer_window()
+    window._tie_answer(a, "browser", "Seite eins - Brave", "brave-browser")
+    assert not a.pinned and not a.pin_btn.isHidden()                     # a browser: it goes with its tab
+    a.show()
+    b = None
+
+    def on(title, active="browser", looks=gui.ANSWER_BACK_LOOKS):
+        desk.active, desk.titles["browser"] = active, title
+        for _ in range(looks):
+            _look(window, app)
+        return a.isVisible(), b is not None and b.isVisible()
+    try:
+        a._state = "done"
+        a.minimize_btn.click()
+        assert on("Seite zwei - Brave") == (False, False)              # on to the second page
+        b = window._new_answer_window()
+        window._tie_answer(b, "browser", "Seite zwei - Brave", "brave-browser")
+        b.show()
+        b._state = "done"
+        assert on("Seite zwei - Brave", active=int(b.winId())) == (False, True)   # Minimize clicked
+        b.minimize_btn.click()
+        assert on("Seite zwei - Brave") == (False, False)              # the focus falls back on the browser
+        assert on("(2) Seite eins - Brave", looks=1) == (False, False)  # passing over it: nothing yet
+        assert on("Seite zwei - Brave", looks=1) == (False, False)
+        assert on("(2) Seite eins - Brave") == (True, False)           # resting on its page, with news: that one
+        assert on("Seite zwei - Brave") == (False, True)               # each goes and comes with its page
+        assert on("Seite eins - Brave") == (True, False)
+        assert on("") == (True, False)                                 # no title read: nothing changes
+        assert on("Seite drei - Brave") == (False, False)              # where none was asked: none
+        assert on("Seite drei - Brave", active="terminal") == (False, False)
+        assert on("Seite drei - Brave") == (False, False)              # back from elsewhere: still none
+        assert on("Seite eins - Brave") == (True, False)
+        a.pin_btn.click()                                                # pinned: it stays on every tab
+        assert a.pinned and on("Seite zwei - Brave") == (True, True)
+        assert on("Seite zwei - Brave", active="terminal") == (True, False)   # and in other programs
+        a.pin_btn.click()                                                # loose again: it goes with its page
+        assert on("Seite zwei - Brave") == (False, True)
+    finally:
+        a.close()
+        if b is not None:
+            b.close()
+
+
+def test_a_minimized_answer_window_comes_back_when_the_answer_arrives_in_its_window(window, app, monkeypatch):
+    desk, win = _tied_answer(window, monkeypatch)
+    try:
+        win._state = "streaming"
+        win.minimize_btn.click()
+        _look(window, app)                                           # still in the browser, answer coming
+        assert not win.isVisible()
+        win._state = "done"
+        _look(window, app)
+        assert win.isVisible()
+    finally:
+        win.close()
+
+
+def test_an_answer_asked_in_a_program_stays_pinned_and_loose_goes_with_its_window(window, app, monkeypatch):
+    """Asked in a program (no browser): pinned from the start, it stays when
+    another program is in front and when its window is minimized. With
+    the pin off it goes and comes with its window."""
+    desk = _Windows()
+    monkeypatch.setattr(gui.wm, "get_backend", lambda: desk)
+    desk.titles["browser"] = "Mail - Thunderbird"
+    win = window._new_answer_window()
+    window._tie_answer(win, "browser", "Mail - Thunderbird", "thunderbird")
+    win.show()
+    try:
+        assert win.pinned and not win.pin_btn.isHidden() and "Click and it goes with its window" in win.pin_btn.toolTip()
+        desk.active = "terminal"
+        _look(window, app)
+        assert win.isVisible()
+        desk.states["browser"] = "minimized"
+        _look(window, app)
+        assert win.isVisible()                                          # pinned: stays until closed or minimized
+        desk.states["browser"] = "normal"
+        win.pin_btn.click()
+        assert not win.pinned and "Goes with its window" in win.pin_btn.toolTip()
+        _look(window, app)
+        assert not win.isVisible()                                      # loose: away, another program in front
+        desk.active, desk.titles["browser"] = "browser", "Andere Mail - Thunderbird"
+        for _ in range(gui.ANSWER_BACK_LOOKS):
+            _look(window, app)
+        assert win.isVisible()                                          # its window, whatever its title now
+    finally:
+        win.close()
+
+
+def test_an_answer_window_whose_window_was_closed_comes_back_and_stays(window, app, monkeypatch):
+    desk, win = _tied_answer(window, monkeypatch)
+    try:
+        desk.active, desk.states["browser"] = "editor", "minimized"
+        _look(window, app)
+        assert not win.isVisible()
+        del desk.states["browser"]                                   # closed while minimized
+        _look(window, app)
+        assert win.isVisible() and win.origin is None and win.minimize_btn.isHidden() and win.pin_btn.isHidden()
+    finally:
+        win.close()
+
+
+def test_without_window_ids_an_answer_window_is_not_tied(window, app, monkeypatch):
+    class Wayland:
+        can_grab = False
+    monkeypatch.setattr(gui.wm, "get_backend", lambda: Wayland())
+    win = window._new_answer_window()
+    try:
+        window._tie_answer(win, None)
+        assert win.origin is None and win.minimize_btn.isHidden()
+    finally:
+        win.close()
+
+
 def test_without_written_text_the_circle_offers_only_the_bot(window, app):
     window.cfg.update(polish_enabled=False, bot_url="http://127.0.0.1:8642/v1", pie_slots=None)
     window._pie_start()
@@ -623,6 +1024,132 @@ def test_the_picture_and_the_thinking_level_go_to_the_bot(window, app, monkeypat
         w.close()
 
 
+def test_a_mode_brings_its_style_and_signature_to_the_written_text_model(window, app, monkeypatch):
+    from PyQt6.QtCore import QPoint
+    where = _real_pointer(monkeypatch, (500, 400))
+    asked = []
+    monkeypatch.setattr(gui.polish, "polish", lambda cfg, raw, *ctx, mode="", **kw: asked.append((mode, kw)) or raw)
+    window.cfg.update(mode="ptt", polish_enabled=True, pie_count=4, pie_slots=["mode:Email", "", "", ""],
+                      polish_modes=[{"name": "Email", "instructions": "mail", "style": "Hallo du,",
+                                     "signature": "Gruß"}])
+    window.last_raw = ""
+    window.on_press()
+    where["pos"] = window._pie.centre + QPoint(0, -120)        # up: Email
+    window._pie_tick()
+    window.on_release()
+    assert wait_for(lambda: len(window.typed) == 1, app)
+    assert asked == [("mail", {"style": "Hallo du,", "signature": "Gruß"})]
+
+
+def test_the_last_dictation_goes_again_through_the_place_chosen_in_its_circle(window, app, monkeypatch):
+    """The corner bottom right of the circle: resting on it a second opens a
+    circle of the same entries; let go on one, the last dictation goes
+    again through it, without new words. Let go on the corner before it
+    opened (a move out past the rim): the place chosen before counts."""
+    from PyQt6.QtCore import QPoint
+    import pie
+    where = _real_pointer(monkeypatch, (500, 400))
+    polished = []
+    monkeypatch.setattr(gui.polish, "polish", lambda cfg, raw, *ctx, mode="", **kw: polished.append(mode) or f"EN: {raw}")
+    window.cfg.update(mode="ptt", polish_enabled=True, pie_count=4, pie_slots=["mode:Englisch", "", "builtin:clean", ""],
+                      polish_modes=[{"name": "Englisch", "instructions": "Translate into English."}])
+    # Nothing dictated yet: no corner.
+    window.last_raw = ""
+    window.on_press()
+    assert not window._pie.redo
+    window.cancel_recording()
+    window.on_release()
+    # English chosen, then on past the rim onto the button and let go there: English, new words.
+    window.last_raw = "das ist der alte text"
+    window.on_press()
+    assert window._pie.redo
+    where["pos"] = window._pie.centre + QPoint(0, -120)       # up: English
+    window._pie_tick()
+    assert window._pie.segment == 0
+    where["pos"] = pie.redo_spot(window._pie.centre)
+    window._pie_tick()
+    assert window._pie.redo_progress is not None and window._tile is None and window._pie.segment == 0
+    window.on_release()
+    assert wait_for(lambda: window.typed == ["EN: Hallo Welt, das ist ein Test. "], app)
+    assert polished == ["Translate into English."] and window.last_raw == "Hallo Welt, das ist ein Test."
+    # Rest on it a second: the circle of the last dictation, with the entries but no tiles.
+    monkeypatch.setattr(core, "transcribe", lambda audio, c: pytest.fail("the last dictation needs no new words"))
+    where["pos"] = QPoint(500, 400)
+    window.on_press()
+    where["pos"] = pie.redo_spot(window._pie.centre)
+    window._pie_tick()
+    window._redo_since -= pie.REDO_DWELL + 0.1
+    window._pie_tick()
+    assert window._tile["redo"] and window._pie.title == "Last dictation" and not window._pie.redo
+    assert [m and m["name"] for m in window._pie_modes] == ["Englisch", None, "Written text", None]
+    window.tracker.set_segment(0)
+    window.on_release()
+    assert wait_for(lambda: len(window.typed) == 2, app)
+    assert window.typed[1] == "EN: Hallo Welt, das ist ein Test. " and len(polished) == 2
+
+
+def test_with_pie_confirm_a_place_counts_only_after_a_short_rest_on_it(window, app, monkeypatch):
+    """pie_confirm: a place fills while the pointer rests on it and counts
+    after pie.CONFIRM_S; one only passed over when letting go does not, the
+    place before counts. An arrow key counts at once. Off (the default):
+    the place the pointer is on, as ever."""
+    from PyQt6.QtCore import QPoint
+    import pie
+    where = _real_pointer(monkeypatch, (500, 400))
+    polished = []
+    monkeypatch.setattr(gui.polish, "polish", lambda cfg, raw, *ctx, mode="", **kw: polished.append(mode) or f"[{mode}] {raw}")
+    window.cfg.update(mode="ptt", polish_enabled=True, pie_count=4, pie_confirm=True,
+                      pie_slots=["mode:Englisch", "", "mode:Kurz", ""],
+                      polish_modes=[{"name": "Englisch", "instructions": "EN"}, {"name": "Kurz", "instructions": "SHORT"}])
+
+    def press():
+        where["pos"] = QPoint(500, 400)
+        window.on_press()
+        return window._pie.centre
+
+    def rest():
+        seg, since = window._pending
+        window._pending = (seg, since - pie.CONFIRM_S - 0.01)
+        window._pie_tick()
+
+    # Up onto English and let go at once: not yet counting, as spoken.
+    c = press()
+    where["pos"] = c + QPoint(0, -120)
+    window._pie_tick()
+    assert window._pie.pending == 0 and window._pie.segment is None
+    window.on_release()
+    assert wait_for(lambda: len(window.typed) == 1, app)
+    assert window.typed[0] == "Hallo Welt, das ist ein Test. " and polished == []
+    # Rest on English, then slip down onto "Kurz" when letting go: English.
+    c = press()
+    where["pos"] = c + QPoint(0, -120)
+    window._pie_tick()
+    rest()
+    assert window._pie.segment == 0 and window._pie.pending is None
+    where["pos"] = c + QPoint(0, 120)
+    window._pie_tick()
+    assert window._pie.segment == 0 and window._pie.pending == 2
+    window.on_release()
+    assert wait_for(lambda: len(window.typed) == 2, app)
+    assert polished == ["EN"]
+    # An arrow key counts at once, before the circle shows it too.
+    press()
+    window._pie_follows_pointer = False
+    window.tracker.set_segment(2)
+    window.on_release()
+    assert wait_for(lambda: len(window.typed) == 3, app)
+    assert polished == ["EN", "SHORT"]
+    # Off: the place the pointer is on counts at once, as before.
+    window.cfg["pie_confirm"] = False
+    c = press()
+    where["pos"] = c + QPoint(0, 120)
+    window._pie_tick()
+    assert window._pie.segment == 2 and window._pie.pending is None
+    window.on_release()
+    assert wait_for(lambda: len(window.typed) == 4, app)
+    assert polished == ["EN", "SHORT", "SHORT"]
+
+
 def test_the_bot_place_has_a_half_with_and_one_without_the_picture(window, app, monkeypatch):
     window.cfg.update(polish_enabled=False, bot_url="http://127.0.0.1:8642/v1", pie_slots=None,
                       bot_send_screenshot=True, bot_reasoning="none")
@@ -717,7 +1244,7 @@ def test_settings_have_five_pages_with_the_rare_knobs_under_advanced(app):
         gui.tr("General"), gui.tr("Circle"), gui.tr("Written text"), gui.tr("Bot"), gui.tr("Advanced")]
     advanced = dlg.tabs.widget(dlg.TAB_ADVANCED).widget()
     for w in (dlg.threshold_box, dlg.paste_key_box, dlg.local_threads_box, dlg.pl_timeout_box,
-              dlg.pl_profiles_edit, dlg.update_feed_edit):
+              dlg.pl_profiles_edit):
         assert advanced.isAncestorOf(w)
     general = dlg.tabs.widget(dlg.TAB_GENERAL).widget()
     for w in (dlg.key_box, dlg.provider_box, dlg.vocab_edit, dlg.history_box):
@@ -768,13 +1295,34 @@ def test_an_own_entry_goes_to_an_agent_and_can_be_removed(app, monkeypatch):
     assert pie.mode_id("To-do") not in (dlg.values()["pie_slots"] or [])
 
 
-def test_builtin_entries_say_what_they_do(app):
+def test_builtin_entries_say_what_they_do_and_take_own_instructions(app, monkeypatch):
+    import i18n
     import pie
+    monkeypatch.setattr(i18n, "_lang", "de")
     dlg = gui.SettingsDialog(dict(core.DEFAULT_CONFIG))
     dlg._show_entry(pie.CLEAN_ID)
-    assert dlg.entry_info.text() and not dlg.entry_form.isRowVisible(dlg.entry_instr)
+    assert dlg.entry_info.text() and dlg.entry_form.isRowVisible(dlg.entry_instr)
+    assert not dlg.entry_form.isRowVisible(dlg.entry_name)         # a built-in keeps its name
+    assert dlg.entry_instr.toPlainText() == "" and "Füllwörter" in dlg.entry_instr.placeholderText()
+    dlg.entry_instr.setPlainText("Immer duzen.")
     dlg._show_entry("builtin:lang:fr")
-    assert "French" in dlg.entry_info.text() or "Französisch" in dlg.entry_info.text()
+    assert "Französisch" in dlg.entry_info.text()
+    assert dlg.entry_instr.toPlainText() == "Übersetze den Text in natürliches Französisch."
+    dlg.entry_instr.setPlainText(dlg.entry_instr.toPlainText() + " ")   # still the default: nothing kept
+    dlg._show_entry(pie.ASK_ID)
+    dlg.entry_instr.setPlainText("Antworte in zwei Sätzen.")
+    saved = dlg.values()["pie_instructions"]
+    assert saved == {pie.CLEAN_ID: "Immer duzen.", pie.ASK_ID: "Antworte in zwei Sätzen."}
+    dlg._show_entry(pie.CLEAN_ID)                                    # shown again as written
+    assert dlg.entry_instr.toPlainText() == "Immer duzen."
+    dlg._new_mode()                                                  # an own entry: its usual hint
+    assert dlg.entry_instr.placeholderText() == i18n.tr(gui.SettingsDialog._OWN_PLACEHOLDER)
+    assert dlg.entry_form.isRowVisible(dlg.entry_name)
+    cfg = dict(core.DEFAULT_CONFIG, pie_instructions=saved, bot_url="http://127.0.0.1:8642/v1")
+    entries = {e["id"]: e for e in pie.catalog(cfg)}
+    assert entries[pie.CLEAN_ID]["instructions"] == "Immer duzen."
+    assert entries[pie.ASK_ID]["instructions"] == "Antworte in zwei Sätzen."
+    assert entries["builtin:lang:fr"]["instructions"] == "Translate the text into natural French."  # as tested
 
 
 def test_a_mode_for_an_agent_opens_the_answer_window_with_its_instructions(window, app, monkeypatch):
@@ -816,6 +1364,29 @@ def test_a_mode_for_an_agent_can_type_its_answer_in(window, app, monkeypatch):
     window.cfg.update(bot_url="http://x/v1")
     assert window._agent_text("bot", "", "", "Formal.", "hallo") == "Sehr geehrte Damen und Herren"
     assert gui.task_question("", "hallo") == "hallo"
+
+
+def test_a_typed_entry_says_no_at_once_when_hermes_asks(window, app, monkeypatch):
+    """No window to ask in: Hermes gets a no at once, instead of the typing
+    waiting until Hermes gives up on its question, and the user hears why."""
+    answers, notes = [], []
+
+    class FakeClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        def stream(self, messages, previous=""):
+            yield gui.bot.Approval("rm -rf ~/x", "recursive delete", "r1", "q1", 1)
+            yield "Das wurde abgelehnt."
+
+        def answer_approval(self, fields, choice):
+            answers.append((fields["request_id"], choice))
+            return True
+    monkeypatch.setattr(gui.bot, "BotClient", FakeClient)
+    monkeypatch.setattr(gui.core, "notify", lambda text, **kw: notes.append(text))
+    window.cfg.update(bot_url="http://x/v1")
+    assert window._agent_text("bot", "", "", "", "lösch das") == "Das wurde abgelehnt."
+    assert answers == [("q1", "deny")] and len(notes) == 1
 
 
 def test_first_start_walks_through_the_pages(app):
@@ -1201,7 +1772,10 @@ def test_a_click_on_a_place_picks_it_and_the_release_takes_it_after_switching_wi
     assert window._pill.label.startswith(ask["name"])
     where["pos"] = QPoint(c.x() + 300, c.y() + 150)                  # into another window
     window.on_click()
-    assert window._pill.isVisible() and window._pill.anchor == where["pos"] and not window._pie.isVisible()
+    window.on_click_release()
+    # (A bot that reads pictures: a double click there could mark an area, so the pill waits it out.)
+    assert wait_for(lambda: window._pill.isVisible(), app)
+    assert window._pill.anchor == where["pos"] and not window._pie.isVisible()
     assert window._pill.label.startswith(ask["name"])                # the mode stays
     window._pie_tick()
     window.press_time -= 2                                           # a real hold
@@ -1309,7 +1883,7 @@ def test_windows_gathered_in_a_terminal_go_in_as_picture_paths_after_the_text(wi
     shots = sorted((tmp_path / "shots").glob("window-*.png"))
     assert len(shots) == 1 and QImage(str(shots[0])).width() == 8
     # The text, a space, then the path pasted alone: Claude Code takes it as a dragged-in picture.
-    assert window.typed == ["Hallo Welt, das ist ein Test.", " "] and pasted == [str(shots[0])]
+    assert window.typed == ["Hallo Welt, das ist ein Test. "] and pasted == [str(shots[0])]
 
 
 def test_resting_on_the_pill_opens_the_circle_and_leaving_folds_it(window, app, monkeypatch):
@@ -1328,7 +1902,9 @@ def test_resting_on_the_pill_opens_the_circle_and_leaving_folds_it(window, app, 
     window._pie_tick()
     assert not window._pie._catching
     window.on_click()
-    assert window._pill.isVisible() and window._pill.label == gui.tr("Verbatim")
+    window.on_click_release()
+    assert wait_for(lambda: window._pill.isVisible(), app)            # after the double click time
+    assert window._pill.label == gui.tr("Verbatim")
     where["pos"] = window._pill.geometry().center()
     window._pie_tick()                                               # resting starts
     assert not window._pie.isVisible()
@@ -1384,6 +1960,101 @@ def test_a_double_click_while_the_circle_is_open_brings_the_window_too(window, a
     assert wait_for(lambda: len(window.sources) == 1, app)
     assert window.recording_active
     assert window._pie_lock is None                                  # no mode is picked for the user
+
+
+def test_a_drag_while_the_hotkey_is_held_brings_that_area_of_the_screen(window, app, monkeypatch):
+    """A double click whose second press is held, dragged and let go: the
+    area comes along as a source, with the window it lies in but not the
+    text the drag marked there, and the whole window does not come too. A
+    single press that drags only marks text in the window; a second press
+    that wobbles is a plain double click."""
+    from PyQt6.QtCore import QPoint, QRect
+    from PyQt6.QtGui import QImage
+    where = _real_pointer(monkeypatch, (400, 300))
+    monkeypatch.setattr(window, "_active_wid", lambda: "w")
+    monkeypatch.setattr(window, "_window_picture", lambda **kw: QImage(4, 4, QImage.Format.Format_RGB32))
+    taken = []
+
+    def shot(area, frozen=None):
+        taken.append(QRect(area))
+        return QImage(area.width(), area.height(), QImage.Format.Format_RGB32)
+    monkeypatch.setattr(window, "_screen_area", shot)
+
+    class Backend:
+        can_grab = True
+
+        def get_info(self, deep=True):
+            return gui.wm.WMInfo(app_name="brave-browser", window_title="Docs", selection="dragged over",
+                                 url="https://example.org/")
+    monkeypatch.setattr(gui.wm, "get_backend", lambda: Backend())
+    window.cfg.update(mode="ptt", bot_url="http://x/v1", bot_send_screenshot=True, threshold=0.0, pie_slots=None)
+    window.on_press()
+    c = QPoint(window._pie.centre)
+    start = QPoint(c.x() + 300, c.y() + 50)
+    slow = QApplication.styleHints().mouseDoubleClickInterval() / 1000 + 0.1
+    where["pos"] = start
+    window.on_click()                                                # one press, dragged: text in the window
+    where["pos"] = start + QPoint(200, 120)
+    window._pie_tick()
+    assert window._area_band is None or not window._area_band.isVisible()
+    window.on_click_release()
+    window.on_click()                                                # quick, but far from the first: no double
+    window.on_click_release()
+    time.sleep(0.4)
+    app.processEvents()
+    assert window.sources == [] and window._area_pending is None and taken == []
+    time.sleep(slow)
+    where["pos"] = start
+    window.on_click()
+    window.on_click_release()
+    window.on_click()                                                # second press: a double click ...
+    where["pos"] = start + QPoint(200, 120)
+    window._pie_tick()
+    assert window._area_band is not None and window._area_band.isVisible()   # the frame shows the area
+    time.sleep(0.3)
+    app.processEvents()                                              # ... held: no whole window
+    window.on_click_release()
+    assert not window._area_band.isVisible()                         # never in its own picture
+    assert wait_for(lambda: len(window.sources) == 1 and window.sources[0]["thread"] is not None
+                    and not window.sources[0]["thread"].is_alive(), app)
+    time.sleep(0.3)
+    app.processEvents()
+    assert len(window.sources) == 1
+    area = window.sources[0]
+    assert taken == [QRect(start.x(), start.y(), 200, 120)]
+    assert area["area"] and area["image"].width() == taken[0].width()
+    assert area["info"].area and area["info"].url == "https://example.org/" and area["info"].selection == ""
+    assert gui.source_heading(area)[1] == gui.tr("Area") + " · Docs"
+    assert window.recording_active and window._pill.isVisible()     # back beside the click
+    assert "only the area" in gui.bot.context_text(area["info"])
+    time.sleep(slow)
+    where["pos"] = start + QPoint(250, 250)                         # beside the strip, not on it
+    window.on_click()
+    window.on_click_release()
+    window.on_click()                                                # a double click that wobbles ...
+    where["pos"] = start + QPoint(253, 252)
+    window.on_click_release()
+    assert wait_for(lambda: len(window.sources) == 2, app)           # ... brings the whole window
+    assert window.sources[1]["wid"] == "w" and not window.sources[1].get("area")
+    assert len(taken) == 1
+
+
+def test_an_area_goes_to_the_bot_even_from_the_place_without_picture():
+    area, win = {"image": "img", "area": True}, {"image": "img"}
+    assert gui.source_picture(area, {"bot_send_screenshot": True}, picture=False) == "img"
+    assert gui.source_picture(win, {"bot_send_screenshot": True}, picture=False) is None
+    assert gui.source_picture(win, {"bot_send_screenshot": True}) == "img"
+    assert gui.source_picture(area, {"bot_send_screenshot": False}) is None    # the bot reads no pictures
+
+
+def test_the_area_in_the_pixels_of_a_scaled_screen():
+    import sources
+    from PyQt6.QtCore import QPoint, QRect
+    assert sources.area_rect(QPoint(10, 10), QPoint(18, 40)) is None        # too narrow to be meant
+    assert sources.area_rect(QPoint(50, 60), QPoint(10, 20)) == QRect(10, 20, 40, 40)
+    screen = QRect(1920, 0, 1280, 720)                                      # second screen, 150 %
+    assert sources.area_pixels(QRect(2020, 100, 200, 100), screen, 1920, 1080) == QRect(150, 150, 300, 150)
+    assert sources.area_pixels(QRect(3100, 600, 400, 400), screen, 1920, 1080) == QRect(1770, 900, 150, 180)
 
 
 def test_a_middle_click_while_the_circle_is_open_brings_one_more_window(window, app, monkeypatch):
@@ -1474,6 +2145,37 @@ def test_a_quick_ctrl_click_is_the_program_s_shortcut_not_a_dictation(window, ap
 def test_a_click_goes_through_the_circle_to_the_window_below(app):
     o = gui.pie.PieOverlay()
     assert o.windowFlags() & gui.Qt.WindowType.WindowTransparentForInput
+
+
+def test_the_corner_of_the_last_dictation_stays_in_the_square_around_the_circle(app):
+    """Drawn: bottom right in the square whose sides touch the circle, one
+    seam away from the circle, nothing past the square. Counted: on it, and
+    a little past the square in its direction, never beside the circle."""
+    from PyQt6.QtCore import QPoint
+    pie = gui.pie
+    e = pie.REDO_EDGE
+    o = pie.PieOverlay()
+    modes = [{"id": f"mode:{n}", "name": n} for n in ("A", "B", "C", "D")]
+    o.show_at(modes, QPoint(700, 500), redo=True)
+    img = o.grab().toImage()
+    cx, cy = img.width() // 2, img.height() // 2
+
+    def seen(dx, dy):
+        return img.pixelColor(int(cx + dx), int(cy + dy)).alpha() > 0
+    assert seen(e - 3, e - 3) and seen(e - 3, e * 0.5) and seen(e * 0.5, e - 3)    # the corner, to its sides
+    for k in (0.3, 0.5, 0.7, 0.9, 1.0):
+        assert not seen(e + 1, e * k) and not seen(e * k, e + 1)                    # nothing past the square
+    assert not seen(e + 1, e + 1)
+    gap = pie.REDO_EDGE + pie.SEAM / 2                                             # between circle and corner
+    assert not seen(gap / 2 ** 0.5, gap / 2 ** 0.5)
+    o.hide()
+    c = QPoint(0, 0)
+    assert pie.on_redo_spot(c, pie.redo_spot(c)) and pie.on_redo_spot(c, QPoint(int(e), int(e)))
+    assert pie.on_redo_spot(c, QPoint(int(e) + 30, int(e) + 30))                    # a little past it
+    assert not pie.on_redo_spot(c, QPoint(int(e) + 60, int(e) + 60))
+    assert not pie.on_redo_spot(c, QPoint(int(e * 0.7), int(e * 0.7)))              # on the circle
+    assert not pie.on_redo_spot(c, QPoint(int(e) + 20, 20))                         # beside it at 3 o'clock
+    assert not pie.on_redo_spot(c, QPoint(20, int(e) + 20))                         # and at 6
 
 
 # --- closing hides into the tray, starting again shows the window ---------------------
@@ -1973,13 +2675,26 @@ def test_star_line_hidden_on_a_fresh_install(window, app):
     assert gui.star_ask.load()["words"] == 3
 
 
+def test_star_line_shows_all_its_words(window, app):
+    """The main window keeps its width: the line wraps and the box is as
+    tall as all its lines, none cut off at the bottom."""
+    window.show()
+    window._show_star(notify=False)
+    for _ in range(5):
+        app.processEvents()
+    label = window.star_label
+    assert label.heightForWidth(label.width()) >= 2 * label.fontMetrics().lineSpacing()  # it does wrap
+    assert label.height() >= label.heightForWidth(label.width())
+    assert window.width() < 700
+
+
 def test_star_line_comes_up_once_and_the_dictation_still_goes_out(window, app, monkeypatch):
     _almost_due(gui.star_ask.PATH)
     notes = []
     monkeypatch.setattr(window, "on_notify", lambda *a: notes.append(a))
     width = window.minimumSizeHint().width()
     window.on_transcribed("Das ist ein Test")
-    assert wait_for(lambda: window.typed == ["Das ist ein Test"], app)
+    assert wait_for(lambda: window.typed == ["Das ist ein Test "], app)
     assert wait_for(lambda: window.star_box.isVisibleTo(window), app)
     assert len(notes) == 1
     assert window.star_later_btn.isVisibleTo(window)
@@ -2053,7 +2768,7 @@ def test_star_failure_never_touches_the_dictation(window, app, monkeypatch):
         raise RuntimeError("broken")
     monkeypatch.setattr(gui.star_ask, "count", boom)
     window.on_transcribed("Das kommt trotzdem an")
-    assert wait_for(lambda: window.typed == ["Das kommt trotzdem an"], app)
+    assert wait_for(lambda: window.typed == ["Das kommt trotzdem an "], app)
     for _ in range(3):
         app.processEvents()
     assert not window.star_box.isVisibleTo(window)
@@ -2179,6 +2894,30 @@ def test_the_bot_page_offers_what_runs_here(app, monkeypatch):
         assert (dlg.bot_url.text(), dlg.bot_key.text(), dlg.bot_model.text()) == (
             "http://127.0.0.1:8642/v1", "hk", "hermes-agent")
         assert not dlg.hermes_use_btn.isEnabled()
+    finally:
+        dlg.close()
+
+
+def test_each_agent_has_a_card_that_says_whether_it_is_here(app, monkeypatch):
+    import agent_finder, claude_code, pi_agent
+    monkeypatch.setattr(claude_code, "program", lambda: "")
+    monkeypatch.setattr(pi_agent, "program", lambda: "")
+    found = {"claude": "", "pi": "", "servers": []}
+    monkeypatch.setattr(agent_finder, "scan", lambda timeout=1.0, home=None: dict(found))
+    dlg = gui.SettingsDialog(dict(core.DEFAULT_CONFIG))
+    try:
+        dlg.show()
+        assert wait_for(lambda: not dlg._found_timer.isActive() and dlg._found is not None, app)
+        assert gui.tr("not installed") in dlg.pi_pill.text() and gui.tr("not set up") in dlg.bot_pill.text()
+        assert dlg.pi_enabled.isHidden() and not dlg.pi_install_note.isHidden()     # missing: how to get it
+        assert dlg.claude_enabled.isHidden() and not dlg.claude_install_row.isHidden()
+        found["pi"] = "/usr/bin/pi"
+        dlg.look_again_btn.click()
+        assert wait_for(lambda: not dlg.pi_enabled.isHidden(), app)
+        assert dlg.pi_enabled.isEnabled() and dlg.pi_install_note.isHidden()
+        assert gui.tr("on this computer") in dlg.pi_pill.text()
+        dlg.bot_url.setText("http://127.0.0.1:11434/v1")
+        assert dlg.bot_pill.text().endswith(gui.tr("set up")) and gui.tr("not set up") not in dlg.bot_pill.text()
     finally:
         dlg.close()
 
@@ -2478,3 +3217,1369 @@ def test_saving_unchanged_instructions_keeps_following_the_defaults(app):
         assert len(v["polish_profiles"]) == len(polish.DEFAULT_PROFILES) + 1
     finally:
         dlg.close()
+
+
+# --- tiles: a place of the circle that opens a circle of its own -----------------
+
+TILE_CFG = {"polish_modes": [{"name": "Email", "instructions": "mail"}, {"name": "Short", "instructions": "s"}],
+            "pie_count": 4, "pie_slots": ["tile:Mail", "mode:Short", "builtin:clean", ""],
+            "pie_tiles": [{"name": "Mail", "count": 4, "slots": ["mode:Email", "builtin:lang:fr", "", ""]}]}
+
+
+def test_a_tile_on_the_circle_carries_its_own_places():
+    import pie
+    ring = pie.ring(dict(TILE_CFG))
+    assert ring[0]["tile"] and [m and m["id"] for m in ring[0]["places"]] == ["mode:Email", "builtin:lang:fr", None, None]
+    assert pie.catalog(dict(TILE_CFG))[-1]["id"] == "tile:Mail"
+    # never a tile in a tile, each name once, the places fit the count
+    tiles = pie.tiles_for({"pie_tiles": [{"name": "Mail", "count": 6, "slots": ["tile:Other", "mode:Email"]},
+                                         {"name": "Mail", "count": 4, "slots": []}, {"name": " ", "slots": []}, "junk"]})
+    assert tiles == [{"name": "Mail", "count": 6, "slots": ["", "mode:Email", "", "", "", ""]}]
+    # a tile with nothing usable in it is an empty place
+    empty = dict(TILE_CFG, pie_tiles=[{"name": "Mail", "count": 4, "slots": ["mode:Gone", "", "", ""]}])
+    assert pie.ring(empty)[0] is None
+
+
+def test_the_circle_editor_makes_fills_renames_and_removes_tiles(app):
+    import pie
+    ed = pie.RingEditor(dict(core.DEFAULT_CONFIG, polish_modes=[{"name": "Email", "instructions": "m"}]))
+    ed.resize(600, 600)
+    assert ed.add_tile("Mail") == "tile:Mail" and "tile:Mail" in ed.slot_ids()     # on the first empty place
+    main = list(ed.slots)
+    ed.show_tile("Mail")
+    assert ed.open_tile == "Mail" and ed.slots == [""] * 6 and ed.shown_count() == 6
+    assert not any(e.get("tile") for e in ed._entries())                            # no tile in a tile
+    ed.slots = pie.drop(ed.slots, "mode:Email", 1)
+    ed.set_count(4)
+    assert ed.shown_count() == 4 and ed.count() == pie.place_count(ed.cfg)          # the circle keeps its places
+    ed.show_tile(None)
+    assert ed.slots == main and ed.placed("mode:Email")
+    ed.rename_tile("Mail", "Post")
+    assert "tile:Post" in ed.slot_ids()
+    assert ed.tiles_out() == [{"name": "Post", "count": 4, "slots": ["", "mode:Email", "", ""]}]
+    ed.rename("mode:Email", "mode:E-Mail")                                          # a mode renamed: in the tile too
+    assert ed.tiles_out()[0]["slots"][1] == "mode:E-Mail"
+    ed.remove_tile("Post")
+    assert ed.tiles_out() == [] and "tile:Post" not in ed.slot_ids()
+
+
+def test_the_circle_editor_groups_its_entries_and_finds_them(app):
+    """Next to the circle: own entries, tiles, skills, webhooks and the
+    built-in ones, each group under its square button; the search keeps
+    what matches. Narrow, the entries go below the circle."""
+    import pie
+    modes = [{"name": "E-Mail", "instructions": "m"},
+             {"name": "Recherche", "instructions": "r", "target": "claude", "skill": "research"},
+             {"name": "Licht an", "instructions": "", "target": "webhook", "webhook": "http://ha.local/api/webhook/a"}]
+    ed = pie.RingEditor(dict(core.DEFAULT_CONFIG, polish_modes=modes,
+                             pie_tiles=[{"name": "Haus", "count": 4, "slots": [""] * 4}]))
+    ed.resize(900, 600)
+    ed.show()                                   # a hidden widget gets its size only when shown
+    group = {e["name"]: ed.group_of(e) for _, e in ed.chips}
+    assert (group["E-Mail"], group["Haus"], group["Recherche"], group["Licht an"], group[gui.tr("Written text")]) == (
+        "own", "tile", "skill", "webhook", "builtin")
+    names = [e["name"] for _, e in ed.chips]
+    assert names.index("E-Mail") < names.index("Haus") < names.index("Recherche") < names.index("Licht an")
+    assert all(r.left() > ed._centre().x() + ed.R for r, _ in ed.chips)            # right of the circle
+    ed.search.setText("MAIL")
+    assert [e["name"] for _, e in ed.chips] == ["E-Mail"]
+    ed.search.setText("nichts dergleichen")
+    assert ed.chips == [] and ed._none_at is not None
+    ed.search.setText("")
+    ed.resize(500, 600)
+    assert all(r.top() > 2 * ed.R for r, _ in ed.chips)                             # narrow: below it
+    ed.hide()
+
+
+def test_the_old_style_and_signature_move_into_the_entries():
+    import pie
+    cfg = dict(core.DEFAULT_CONFIG, polish_style="So schreibe ich.", polish_signature="Gruß\nAnna",
+               polish_modes=[{"name": "Email", "instructions": "mail {signature}"},
+                             {"name": "Kurz", "instructions": "short"},
+                             {"name": "Frag", "instructions": "", "target": "claude"}])
+    assert pie.move_style_into_entries(cfg)
+    email, short, ask = cfg["polish_modes"]
+    assert (email["style"], email["signature"]) == ("So schreibe ich.", "Gruß\nAnna")
+    assert short["style"] == "So schreibe ich." and "signature" not in short    # it never asked for one
+    assert "style" not in ask                                                     # an agent writes its own way
+    assert cfg["pie_styles"][pie.CLEAN_ID] == "So schreibe ich."
+    assert cfg["polish_style"] == cfg["polish_signature"] == ""
+    assert not pie.move_style_into_entries(cfg)                                   # once
+    ring = {e["id"]: e for e in pie.catalog(cfg)}
+    assert ring["mode:Email"]["signature"] == "Gruß\nAnna" and ring[pie.CLEAN_ID]["style"] == "So schreibe ich."
+
+
+def test_an_entry_card_has_style_and_signature_for_the_written_text_model(app):
+    import pie
+    dlg = gui.SettingsDialog(dict(core.DEFAULT_CONFIG, polish_enabled=True,
+                                  polish_modes=[{"name": "Email", "instructions": "mail"},
+                                                {"name": "Frag", "instructions": "", "target": "claude"}]))
+    dlg._show_entry("mode:Email")
+    assert not dlg.entry_style.isHidden() and not dlg.entry_signature.isHidden()
+    dlg.entry_style.setPlainText("So schreibe ich.")
+    dlg.entry_signature.setPlainText("Gruß\nAnna")
+    dlg._show_entry("mode:Frag")
+    assert dlg.entry_style.isHidden() and dlg.entry_signature.isHidden()         # an agent: not read
+    dlg._show_entry(pie.CLEAN_ID)
+    assert not dlg.entry_style.isHidden() and dlg.entry_signature.isHidden()
+    dlg.entry_style.setPlainText("Locker.")
+    v = dlg.values()
+    email = next(m for m in v["polish_modes"] if m["name"] == "Email")
+    assert (email["style"], email["signature"]) == ("So schreibe ich.", "Gruß\nAnna")
+    assert v["pie_styles"] == {pie.CLEAN_ID: "Locker."}
+    assert "polish_style" not in v and not hasattr(dlg, "pl_style_edit")
+
+
+def test_the_buttons_that_add_entries_head_their_groups(app):
+    dlg = gui.SettingsDialog(dict(core.DEFAULT_CONFIG, polish_enabled=True))
+    for b in (dlg.add_own_btn, dlg.add_tile_btn, dlg.add_skills_btn, dlg.add_webhooks_btn):
+        assert dlg.pl_ring.isAncestorOf(b) and b.objectName() == "addEntry" and not b.text().startswith("+")
+    dlg._new_tile()
+    assert dlg.add_tile_btn.isHidden()                                               # no tile in a tile
+    dlg.tile_back.click()
+    assert not dlg.add_tile_btn.isHidden()
+
+
+def test_settings_make_a_tile_name_it_fill_it_and_save_it(app):
+    import pie
+    dlg = gui.SettingsDialog(dict(core.DEFAULT_CONFIG, polish_enabled=True, pie_count=6))
+    dlg._new_tile()
+    assert dlg.pl_ring.open_tile == gui.tr("Tile") and not dlg.tile_bar.isHidden()
+    dlg.entry_name.setText("Mail")
+    dlg._entry_renamed()
+    assert dlg.pl_ring.open_tile == "Mail" and dlg.tile_crumb.text().endswith("Mail")
+    dlg.pl_ring.slots = pie.drop(dlg.pl_ring.slots, pie.CLEAN_ID, 0)
+    dlg.pie_count_box.setCurrentIndex(dlg.pie_count_box.findData(8))                # the tile's places, not the circle's
+    dlg.tile_back.click()
+    assert dlg.pl_ring.open_tile is None and dlg.tile_bar.isHidden()
+    assert dlg.pie_count_box.currentData() == pie.place_count(dlg.cfg)
+    v = dlg.values()
+    assert v["pie_tiles"] == [{"name": "Mail", "count": 8, "slots": [pie.CLEAN_ID] + [""] * 7}]
+    assert "tile:Mail" in v["pie_slots"] and v["pie_count"] == 6
+    dlg._show_entry("tile:Mail")
+    assert dlg.entry_delete.text() == gui.tr("Remove this tile")
+    dlg._delete_mode()
+    assert dlg.values()["pie_tiles"] == [] and "tile:Mail" not in dlg.values()["pie_slots"]
+
+
+def _tile_window(window, monkeypatch):
+    from PyQt6.QtCore import QPoint
+    where = _real_pointer(monkeypatch, (600, 450))
+    done = []
+    monkeypatch.setattr(window, "stop_and_transcribe", lambda mode=None: done.append(mode))
+    monkeypatch.setattr(window, "_active_wid", lambda: "w")
+    window.cfg.update(mode="ptt", polish_enabled=True, **TILE_CFG)
+    window.on_press()
+    return where, done, QPoint(window._pie.centre)
+
+
+def test_resting_on_a_tile_opens_its_circle_and_leaving_it_brings_the_circle_back(window, app, monkeypatch):
+    """The pointer rests on the tile: its edge fills, then its circle opens
+    around the pointer with the tile's entries. Out of that circle the
+    circle of before is back where it was. The release takes an entry of
+    the tile."""
+    from PyQt6.QtCore import QPoint
+    where, done, c = _tile_window(window, monkeypatch)
+    where["pos"] = QPoint(c.x(), c.y() - 120)                        # onto the tile at 12 o'clock
+    window._pie_tick()
+    assert window._tile is None and window._tile_seg == 0           # resting starts
+    window._tile_since -= gui.pie.TILE_DWELL / 2
+    window._pie_tick()
+    assert 0.4 < window._pie.tile_progress < 1                      # the edge fills
+    window._tile_since -= gui.pie.TILE_DWELL
+    window._pie_tick()
+    assert window._tile is not None and window._pie.title == "Mail"
+    t = QPoint(window._pie.centre)
+    assert (t - where["pos"]).manhattanLength() <= 2                # around the pointer
+    assert [m and m["id"] for m in window._pie_modes] == ["mode:Email", "builtin:lang:fr", None, None]
+    where["pos"] = QPoint(t.x() + gui.pie.RING + gui.pie.TILE_LEAVE + 20, t.y())   # out of it
+    window._pie_tick()
+    assert window._tile is None and window._pie.centre == c and window._pie.title == ""
+    assert window._pie_modes[0]["id"] == "tile:Mail"
+    where["pos"] = QPoint(c.x(), c.y() - 120)                        # once more ...
+    window._pie_tick()
+    window._tile_since -= gui.pie.TILE_DWELL
+    window._pie_tick()
+    t = QPoint(window._pie.centre)
+    where["pos"] = QPoint(t.x(), t.y() - 120)                        # ... onto Email in the tile
+    window._pie_tick()
+    assert window._mode_label(window.tracker.segment, [], None) == "Mail · Email"
+    window.press_time -= 2
+    window.on_release()
+    assert done and done[-1]["id"] == "mode:Email" and window._tile is None
+
+
+def test_the_circle_of_the_last_dictation_opens_tiles_and_keeps_the_arcs(window, app, monkeypatch):
+    """In the circle of the last dictation tiles open too: let go in a
+    tile's circle and the last dictation goes through its entry. Out of
+    that tile's circle the circle of the last dictation is back, ◀ in its
+    centre all along. Out on the arcs of "Ask your bot" the pointer is
+    still in the circle, it does not go back."""
+    from PyQt6.QtCore import QPoint
+    pie = gui.pie
+    window.cfg.update(bot_url="http://127.0.0.1:8642/v1")
+    window.last_raw = "der alte text"
+    TILE_CFG_ASK = dict(TILE_CFG, pie_slots=["tile:Mail", "mode:Short", "builtin:clean", "builtin:ask"])
+    monkeypatch.setitem(globals(), "TILE_CFG", TILE_CFG_ASK)
+    where, done, c = _tile_window(window, monkeypatch)
+    assert window._pie.redo and not window._pie.again
+
+    def open_last():
+        where["pos"] = pie.redo_spot(c)
+        window._pie_tick()
+        window._redo_since -= pie.REDO_DWELL + 0.1
+        window._pie_tick()
+        return QPoint(window._pie.centre)
+    r = open_last()
+    assert window._tile["redo"] and window._pie.again and window._pie.title == "Last dictation"
+    assert [m and m["id"] for m in window._pie_modes] == ["tile:Mail", "mode:Short", "builtin:clean", pie.ASK_ID]
+    # Out on the arcs of "Ask your bot", past where the circle used to go back.
+    where["pos"] = r + QPoint(-120, 0)
+    window._pie_tick()
+    where["pos"] = r + QPoint(-(pie.RING + pie.TILE_LEAVE + 26), -20)
+    window._pie_tick()
+    assert window._tile is not None and window._tile["redo"] and window.tracker.segment == pie.LEFT
+    assert window.tracker.path
+    # The tile Mail in it: its circle, still the last dictation.
+    where["pos"] = r + QPoint(0, -120)
+    window._pie_tick()
+    window._tile_since -= pie.TILE_DWELL + 0.1
+    window._pie_tick()
+    assert window._tile["parent"]["redo"] and window._pie.again and window._pie.title == "Last dictation › Mail"
+    t = QPoint(window._pie.centre)
+    where["pos"] = t + QPoint(pie.RING + pie.TILE_LEAVE + 20, 0)        # out of it: the last dictation's circle
+    window._pie_tick()
+    assert window._tile["redo"] and "parent" not in window._tile and window._pie.centre == r
+    assert window._pie.title == "Last dictation" and window._pie.again
+    where["pos"] = r + QPoint(0, -120)                                    # Mail again, and Email in it
+    window._pie_tick()
+    window._tile_since -= pie.TILE_DWELL + 0.1
+    window._pie_tick()
+    t = QPoint(window._pie.centre)
+    where["pos"] = t + QPoint(0, -120)
+    window._pie_tick()
+    window.press_time -= 2
+    window.on_release()
+    assert done and done[-1]["id"] == "mode:Email" and window._redo_text == "der alte text"
+    assert window._tile is None
+
+
+def test_a_click_opens_a_tile_at_once_and_a_tile_never_opened_types_as_spoken(window, app, monkeypatch):
+    from PyQt6.QtCore import QPoint
+    where, done, c = _tile_window(window, monkeypatch)
+    where["pos"] = QPoint(c.x(), c.y() - 120)
+    window._pie_tick()
+    window.on_click()                                                # no waiting
+    assert window._tile is not None and window._pie.isVisible()
+    assert window._pill is None or not window._pill.isVisible()
+    where["pos"] = QPoint(window._pie.centre)                        # the centre of the tile's circle
+    window._pie_tick()
+    window.press_time -= 2
+    window.on_release()
+    assert done == [None]                                            # as spoken
+    window.on_press()
+    c = QPoint(window._pie.centre)
+    where["pos"] = QPoint(c.x(), c.y() - 120)                        # on the tile, let go before it opens
+    window._pie_tick()
+    window.press_time -= 2
+    window.on_release()
+    assert done == [None, None]
+
+
+def test_a_pick_in_a_tile_survives_the_pill(window, app, monkeypatch):
+    """A click on an entry of a tile folds into the pill with the tile's
+    name; resting on the pill opens the tile's circle again, and leaving it
+    folds it back with the pick."""
+    from PyQt6.QtCore import QPoint
+    where, done, c = _tile_window(window, monkeypatch)
+    where["pos"] = QPoint(c.x(), c.y() - 120)
+    window._pie_tick()
+    window.on_click()
+    t = QPoint(window._pie.centre)
+    where["pos"] = QPoint(t.x() + 120, t.y())                        # French, at 3 o'clock of the tile
+    window._pie_tick()
+    window.on_click()
+    assert window._pill.isVisible() and window._pill.label == "Mail · " + gui.tr("French")
+    where["pos"] = window._pill.geometry().center()
+    window._pie_tick()
+    window._pill_hover_since -= 1
+    window._pie_tick()
+    assert window._pie.isVisible() and window._pie.title == "Mail"
+    p = QPoint(window._pie.centre)
+    where["pos"] = QPoint(p.x(), p.y() + 600)                        # far away: folds, the pick stays
+    window._pie_tick()
+    assert window._pill.isVisible() and window._pill.label == "Mail · " + gui.tr("French")
+    window.press_time -= 2
+    window.on_release()
+    assert done and done[-1]["id"] == "builtin:lang:fr"
+
+
+# --- skills of the agents as entries ---------------------------------------------
+
+def _skill(root, rel, text):
+    path = root / rel / "SKILL.md"
+    path.parent.mkdir(parents=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def test_skills_are_read_from_their_folders(tmp_path):
+    import skills
+    _skill(tmp_path, ".claude/skills/mail-triage", '---\nname: mail-triage\ndescription: "Sort the inbox."\n---\nbody')
+    _skill(tmp_path, ".claude/skills/synced/x/docx", "---\nname: docx\ndescription: >\n  Word files,\n  made and read.\n---\n")
+    _skill(tmp_path, ".claude/skills/plain", "no front matter")
+    _skill(tmp_path, ".hermes/skills/email/inbox", "---\nname: inbox\ndescription: Mail.\n---\n")
+    _skill(tmp_path, ".hermes/skills/.archive/old", "---\nname: old\ndescription: gone\n---\n")
+    _skill(tmp_path, "elsewhere/linked", "---\nname: linked\ndescription: In from elsewhere.\n---\n")
+    (tmp_path / ".hermes" / "skills" / "linked").symlink_to(tmp_path / "elsewhere" / "linked")
+    assert skills.claude_skills(tmp_path) == [
+        {"name": "docx", "description": "Word files, made and read.", "category": ""},
+        {"name": "mail-triage", "description": "Sort the inbox.", "category": ""},
+        {"name": "plain", "description": "", "category": ""}]
+    assert skills.folder_skills(tmp_path / ".hermes" / "skills", category_from_parent=True) == [
+        {"name": "inbox", "description": "Mail.", "category": "email"},
+        {"name": "linked", "description": "In from elsewhere.", "category": ""}]
+    entry = skills.entry_for("claude", {"name": "docx"}, "docx 2")
+    assert entry["name"] == "docx 2" and entry["skill"] == "docx" and entry["target"] == "claude"
+    assert "docx" in entry["instructions"]
+
+
+def test_hermes_skills_come_from_its_api_or_else_from_hermes_itself(tmp_path, monkeypatch):
+    """Hermes from 2026-09-11 to 0.23.5 answers GET /v1/skills with an error:
+    on this computer the hermes program lists them; elsewhere a note says to
+    update."""
+    import skills
+    cfg = {"bot_url": "http://127.0.0.1:8642/v1", "bot_key": "k"}
+    asked = []
+    monkeypatch.setattr(skills, "is_hermes", lambda url, key: asked.append(url) or False)
+    assert skills.hermes_skills(cfg) is None and asked == ["http://127.0.0.1:8642/v1"]   # not Hermes
+    monkeypatch.setattr(skills, "is_hermes", lambda url, key: True)
+    monkeypatch.setattr(skills, "hermes_api_skills", lambda url, key: [{"name": "web", "description": "", "category": ""}])
+    assert skills.hermes_skills(cfg) == ([{"name": "web", "description": "", "category": ""}], "")
+    monkeypatch.setattr(skills, "hermes_api_skills", lambda url, key: None)           # its list fails
+    monkeypatch.setattr(skills, "hermes_cli_skills", lambda profile, home: [{"name": profile, "description": "", "category": ""}])
+    assert skills.hermes_skills(dict(cfg, bot_url="http://127.0.0.1:8642/p/anna/v1"))[0][0]["name"] == "anna"
+    remote = skills.hermes_skills(dict(cfg, bot_url="https://hermes.example.org/v1"))
+    assert remote[0] == [] and "0.23.6" in remote[1]
+
+
+def test_the_hermes_program_s_list_is_read_with_descriptions(tmp_path, monkeypatch):
+    import agent_finder
+    import skills
+    table = ("                Installed Skills (enabled only)\n"
+             "┏━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━┓\n"
+             "┃ Name          ┃ Category ┃ Status  ┃\n"
+             "┡━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━┩\n"
+             "│ mom-test      │          │ enabled │\n"
+             "│ docx          │ office   │ enabled │\n"
+             "└───────────────┴──────────┴─────────┘\n"
+             "0 hub-installed, 1 builtin, 1 local — 2 enabled shown\n")
+    assert skills.parse_skill_table(table) == [{"name": "mom-test", "description": "", "category": ""},
+                                               {"name": "docx", "description": "", "category": "office"}]
+    _skill(tmp_path, "skills/office/docx", "---\nname: docx\ndescription: Word files.\n---\n")
+    ran = []
+
+    class Done:
+        returncode, stdout = 0, table
+    monkeypatch.setattr(agent_finder, "hermes_program", lambda: "/bin/hermes")
+    monkeypatch.setattr(skills.subprocess, "run", lambda args, **kw: ran.append((args, kw["env"]["COLUMNS"])) or Done)
+    got = skills.hermes_cli_skills("default", tmp_path)
+    assert ran == [(["/bin/hermes", "skills", "list", "--enabled-only"], "400")]
+    assert got == [{"name": "docx", "description": "Word files.", "category": "office"},
+                   {"name": "mom-test", "description": "", "category": ""}]
+    skills.hermes_cli_skills("anna", tmp_path)
+    assert ran[-1][0][:3] == ["/bin/hermes", "-p", "anna"]
+    assert skills.hermes_profile("http://127.0.0.1:8642/p/anna/v1") == "anna"
+    assert skills.hermes_profile("http://127.0.0.1:8642/v1") == "default"
+
+
+def test_skills_window_searches_ticks_and_fills_a_new_tile(app, monkeypatch):
+    import pie
+    import skills_dialog
+    found = [{"target": "bot", "label": "Hermes", "skills": [], "note": "not the bot"},
+             {"target": "claude", "label": "Claude Code", "note": "",
+              "skills": [{"name": f"s{i}", "description": "mail" if i % 2 else "web", "category": ""} for i in range(8)]}]
+    dlg = gui.SettingsDialog(dict(core.DEFAULT_CONFIG, polish_enabled=True, pie_count=6))
+
+    def fake_exec(self):
+        self._fill(found)
+        assert self.agent_box.currentIndex() == 1                             # the first agent that can
+        self.search.setText("mail")
+        assert self.list.count() == 4
+        for i in range(self.list.count()):
+            self.list.item(i).setCheckState(gui.Qt.CheckState.Checked)
+        self.search.setText("")
+        self.list.item(0).setCheckState(gui.Qt.CheckState.Checked)            # s0 too, ticks kept across searches
+        assert self.add_btn.isEnabled()
+        self._accept()
+        return gui.QDialog.DialogCode.Accepted
+    monkeypatch.setattr(skills_dialog.SkillsDialog, "start", lambda self, cfg: None)
+    monkeypatch.setattr(skills_dialog.SkillsDialog, "exec", fake_exec)
+    dlg._add_skills()
+    assert dlg.pl_ring.open_tile == "Claude Code"
+    v = dlg.values()
+    tile = v["pie_tiles"][0]
+    assert tile["name"] == "Claude Code" and tile["count"] == 6
+    assert tile["slots"][:5] == ["mode:s0", "mode:s1", "mode:s3", "mode:s5", "mode:s7"]
+    made = {m["name"]: m for m in v["polish_modes"] if m.get("skill")}
+    assert made["s3"] == {"name": "s3", "target": "claude", "skill": "s3",
+                          "instructions": gui.tr("Use your skill \"{skill}\" for what follows.", skill="s3")}
+    assert "tile:Claude Code" in v["pie_slots"]
+    assert pie.ring(dict(dlg.cfg, **v))  # the circle can be built from it
+
+
+def test_a_skill_entry_asks_claude_code_with_the_users_own_setup(window, app, monkeypatch):
+    import claude_code
+    made = []
+
+    class FakeClaude:
+        def __init__(self, cfg, *a, **kw):
+            made.append(cfg.get("claude_code_own_setup"))
+
+        def stream(self, messages, previous=""):
+            yield "ok"
+    monkeypatch.setattr(claude_code, "ClaudeCodeClient", FakeClaude)
+    monkeypatch.setattr(claude_code, "reachable", lambda timeout=3.0: True)
+    window.cfg.update(claude_code_own_setup=False)
+    assert window._agent_text("claude", "", "", "Use your skill \"docx\".", "hallo", own=True) == "ok"
+    assert window._agent_text("claude", "", "", "Formal.", "hallo") == "ok"
+    assert made == [True, False] and window.cfg["claude_code_own_setup"] is False
+    entry = gui.pie.mode_entry({"claude_code_enabled": True}, {"name": "docx", "target": "claude", "skill": "docx"}, "docx")
+    assert entry["skill"] == "docx"
+
+
+def test_switching_the_bot_to_hermes_here_works_without_typing_its_key(app, monkeypatch):
+    """Hermes on this computer typed in as the bot: its key comes from its
+    own .env, a model name from the server before is replaced by Hermes'
+    only one when testing, and written text, which followed the old bot,
+    stays on that model instead of going through the agent."""
+    import agent_finder
+    monkeypatch.setattr(agent_finder, "hermes_url", lambda home=None: "http://127.0.0.1:8642/v1")
+    monkeypatch.setattr(agent_finder, "hermes_key", lambda home=None: "hermes-key")
+    cfg = dict(core.DEFAULT_CONFIG, bot_url="http://127.0.0.1:8080/v1", bot_model="qwen4", polish_enabled=True,
+               polish_backend="external", polish_external_url="http://127.0.0.1:8080/v1", polish_external_model="qwen4")
+    dlg = gui.SettingsDialog(cfg)
+    try:
+        assert dlg.bot_for_polish.isChecked()                    # written text follows the bot
+        dlg.bot_url.setText("")
+        for ch in "http://127.0.0.1:8642/v1":                     # typed, one key at a time
+            dlg.bot_url.setText(dlg.bot_url.text() + ch)
+        assert dlg.bot_key.text() == "hermes-key"
+        assert not dlg.bot_for_polish.isChecked()
+        pc = dlg._polish_cfg()
+        assert pc["polish_enabled"] and pc["polish_external_url"] == "http://127.0.0.1:8080/v1"
+        assert pc["polish_external_model"] == "qwen4"
+        tested, shown = [], []
+        monkeypatch.setattr(gui.bot, "test_connection", lambda url, key, model: tested.append(model) or (
+            (True, "up") if model == "hermes-agent" else (False, "no model")))
+        monkeypatch.setattr(agent_finder, "probe", lambda url, key="", timeout=1.0: ("ok", ["hermes-agent"]))
+        monkeypatch.setattr(gui.theme, "inform", lambda *a: shown.append("ok"))
+        monkeypatch.setattr(gui.theme, "warn", lambda *a: shown.append("warn"))
+        dlg.on_test_bot()
+        assert tested == ["qwen4", "hermes-agent"] and dlg.bot_model.text() == "hermes-agent" and shown == ["ok"]
+        assert dlg.values()["polish_external_url"] == "http://127.0.0.1:8080/v1"
+    finally:
+        dlg.close()
+
+
+def test_a_server_that_wants_a_key_says_so(monkeypatch):
+    import polish
+
+    class R:
+        status_code = 401
+    monkeypatch.setattr(polish.requests, "get", lambda *a, **kw: R())
+    ok, msg = polish.test_external("http://127.0.0.1:8642/v1")
+    assert not ok and "API key" in msg
+
+
+def _area_window(window, monkeypatch):
+    from PyQt6.QtCore import QPoint, QRect
+    from PyQt6.QtGui import QImage
+    where = _real_pointer(monkeypatch, (400, 300))
+    monkeypatch.setattr(window, "_active_wid", lambda: "w")
+    monkeypatch.setattr(window, "_window_picture", lambda **kw: QImage(4, 4, QImage.Format.Format_RGB32))
+    taken = []
+
+    def shot(area, frozen=None):
+        taken.append(QRect(area))
+        return QImage(area.width(), area.height(), QImage.Format.Format_RGB32)
+    monkeypatch.setattr(window, "_screen_area", shot)
+
+    class Backend:
+        can_grab = True
+
+        def get_info(self, deep=True):
+            return gui.wm.WMInfo(app_name="gnome-terminal", window_title="t")
+    monkeypatch.setattr(gui.wm, "get_backend", lambda: Backend())
+    window.cfg.update(mode="ptt", bot_url="http://x/v1", bot_send_screenshot=True, threshold=0.0, pie_slots=None)
+    window.on_press()
+    c = QPoint(window._pie.centre)
+    return where, taken, QPoint(c.x() + 300, c.y() + 50)
+
+
+def test_a_double_click_counts_when_the_app_comes_to_it_late(window, app, monkeypatch):
+    """The second press is timed and placed where it happened (from the
+    listener and the last ticks), not where the pointer is once a busy
+    GUI thread gets to it: the user is already dragging by then."""
+    from PyQt6.QtCore import QPoint
+    where, taken, start = _area_window(window, monkeypatch)
+    where["pos"] = start
+    window._pie_tick()
+    window._press_times.append(time.monotonic())
+    window.on_click()
+    window.on_click_release()
+    window._pie_tick()
+    window._press_times.append(time.monotonic())               # the second press, now ...
+    time.sleep(0.1)
+    where["pos"] = start + QPoint(60, 40)                       # ... handled late, the drag under way
+    window.on_click()
+    assert window._area_from is not None and window._area_from[0] == start
+    where["pos"] = start + QPoint(200, 120)
+    window.on_click_release()
+    assert wait_for(lambda: len(window.sources) == 1, app)
+    assert taken[0].topLeft() == start
+
+
+def test_the_area_is_the_screen_at_the_second_press_without_the_pill(window, app, monkeypatch):
+    """The drag marks text in the window below (blue): the area comes from
+    the screen as it was at the second press. The pill waits out the double
+    click, so it is not in that picture; after a single click it shows."""
+    from PyQt6.QtCore import QPoint
+    where, taken, start = _area_window(window, monkeypatch)
+    frozen, seen = ("screen at the press", None), []
+    monkeypatch.setattr(window, "_freeze_screen", lambda p: seen.append(
+        (QPoint(p), window._pill is not None and window._pill.isVisible())) or frozen)
+    monkeypatch.setattr(window, "_screen_area", lambda area, shot=None: taken.append(shot) or gui.QImage(
+        area.width(), area.height(), gui.QImage.Format.Format_RGB32))
+    where["pos"] = start
+    window.on_click()
+    window.on_click_release()
+    app.processEvents()
+    assert window._pill is not None and not window._pill.isVisible()   # not yet: a second press may follow
+    window.on_click()                                                  # the second press: the screen now
+    assert seen == [(start, False)]
+    where["pos"] = start + QPoint(200, 120)
+    window._pie_tick()
+    window.on_click_release()
+    assert wait_for(lambda: len(window.sources) == 1, app)
+    assert taken == [frozen] and window._pill.isVisible()
+    slow = QApplication.styleHints().mouseDoubleClickInterval() / 1000 + 0.2
+    time.sleep(slow)
+    where["pos"] = start + QPoint(300, 300)
+    window.on_click()                                                  # one click: the pill comes after the wait
+    window.on_click_release()
+    assert wait_for(lambda: window._pill.isVisible(), app)
+    assert window._pill.anchor == start + QPoint(300, 300) and len(seen) == 1
+
+
+def test_letting_go_of_the_hotkey_while_still_dragging_keeps_the_area(window, app, monkeypatch):
+    from PyQt6.QtCore import QPoint
+    where, taken, start = _area_window(window, monkeypatch)
+    seen = []
+    monkeypatch.setattr(window, "stop_and_transcribe", lambda mode=None: seen.append(
+        [s.get("area") for s in window.sources]))
+    where["pos"] = start
+    window.on_click()
+    window.on_click_release()
+    window.on_click()                                           # second press held ...
+    where["pos"] = start + QPoint(200, 120)
+    window._pie_tick()
+    window.press_time -= 2
+    window.on_release()                                         # ... and the hotkey goes first
+    assert seen == [[True]] and taken and taken[0].size().width() == 200
+
+
+def test_a_quiet_entry_goes_to_its_agent_and_only_says_it_is_done(window, app, monkeypatch):
+    """No answer wanted (a note): nothing typed, no answer window, a short
+    message with the agent's first line, the words kept in the history."""
+    import pie
+    asked, notes, kept = [], [], []
+
+    class FakeClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        def stream(self, messages, previous=""):
+            asked.append(messages)
+            yield "Notiert unter Notizen/Browser.md\n\nDetails …"
+    monkeypatch.setattr(gui.bot, "BotClient", FakeClient)
+    monkeypatch.setattr(gui.core, "notify", lambda text, **kw: notes.append(text))
+    monkeypatch.setattr(window, "_remember", lambda text, raw, secs, ctx, mode: kept.append((text, mode)))
+    monkeypatch.setattr(core, "transcribe", lambda audio, c: "Milch kaufen")
+    window.cfg.update(bot_url="http://x/v1")
+    windows = len(window._answers)
+    take = lambda: (FakeStream(), [np.full((16000, 1), 8000, np.int16)])  # noqa: E731
+    mode = {"name": "Notiz", "target": "bot", "backend": "bot", "output": pie.OUT_QUIET,
+            "instructions": "Use your skill \"notes\" for what follows."}
+    window._stop_and_transcribe_worker(take(), ("brave", "Rezept"), mode)
+    assert wait_for(lambda: notes, app)
+    assert notes == ["Notiz: done. Notiert unter Notizen/Browser.md"]
+    assert kept == [("Milch kaufen", "Notiz")] and window.typed == [] and len(window._answers) == windows
+    user = [m for m in asked[0] if m["role"] == "user"][0]
+    text = user["content"] if isinstance(user["content"], str) else user["content"][0]["text"]
+    assert "notes" in text and "Milch kaufen" in text
+
+
+def test_a_quiet_entry_that_fails_says_so_and_keeps_the_words(window, app, monkeypatch):
+    notes, kept = [], []
+
+    class FakeClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        def stream(self, messages, previous=""):
+            raise RuntimeError("Hermes is not running")
+            yield ""
+    monkeypatch.setattr(gui.bot, "BotClient", FakeClient)
+    monkeypatch.setattr(gui.core, "notify", lambda text, **kw: notes.append(text))
+    monkeypatch.setattr(window, "_remember", lambda text, raw, secs, ctx, mode: kept.append(text))
+    window.cfg.update(bot_url="http://x/v1", history_enabled=True)
+    window._run_quietly("bot", "", "", "Note it.", "Milch kaufen", False, "Notiz", 1.0, ("brave", "Rezept"))
+    assert len(notes) == 1 and "Hermes is not running" in notes[0] and notes[0].startswith("Notiz:")
+    assert kept == ["Milch kaufen"]
+
+
+HOOK = "http://homeassistant.local:8123/api/webhook/brepper-secret"
+
+
+def test_an_entry_can_send_to_a_webhook(app):
+    """Settings > Circle: "Webhook" asks for the address and starts with "No
+    answer"; without a valid address the entry waits off the circle. It
+    works without written text, like an agent's."""
+    import pie
+    dlg = gui.SettingsDialog(dict(core.DEFAULT_CONFIG))
+    dlg._new_mode()
+    dlg.entry_name.setText("Haus")
+    dlg._entry_renamed()
+    assert not dlg.entry_form.isRowVisible(dlg.entry_url_row)
+    dlg.entry_target.setCurrentIndex(dlg.entry_target.findData("webhook"))
+    assert dlg.entry_form.isRowVisible(dlg.entry_url_row) and dlg.entry_form.isRowVisible(dlg.entry_url_note)
+    assert dlg.entry_output.currentData() == pie.OUT_QUIET
+    assert "address" in dlg.entry_url_note.text() and not dlg.entry_try_btn.isEnabled()
+    dlg.entry_url.setText("homeassistant.local:8123/api/webhook/x")
+    assert "http://" in dlg.entry_url_note.text() and not dlg.entry_try_btn.isEnabled()
+    dlg.entry_url.setText(HOOK + " ")
+    assert dlg.entry_try_btn.isEnabled() and "session_id" in dlg.entry_url_note.text()
+    saved = dlg.values()["polish_modes"][-1]
+    assert saved == {"name": "Haus", "instructions": "", "target": "webhook", "output": pie.OUT_QUIET,
+                     "webhook": HOOK}
+    cfg = dict(core.DEFAULT_CONFIG, polish_enabled=False, polish_modes=[saved])
+    entry = next(e for e in pie.catalog(cfg) if e["name"] == "Haus")
+    assert pie.is_webhook_mode(entry) and entry["webhook"] == HOOK and not entry.get("setup")
+    assert not pie.is_agent_mode(entry) and pie.has_webhook(cfg)
+    waiting = next(e for e in pie.catalog(dict(cfg, polish_modes=[dict(saved, webhook="")])) if e["name"] == "Haus")
+    assert waiting.get("setup")
+    # Back to the written-text model: the address goes with it.
+    dlg.entry_target.setCurrentIndex(dlg.entry_target.findData(""))
+    assert "webhook" not in dlg.values()["polish_modes"][-1]
+    assert not dlg.entry_form.isRowVisible(dlg.entry_url_row)
+
+
+WEBHOOK_KEY = "Qw3rTy7uIo9pAs1dFg5hJk2L"
+
+
+def test_webhooks_pasted_in_are_named_ticked_and_fill_a_new_tile(app, monkeypatch):
+    """+ Webhooks: what is on the clipboard comes in by itself; an automation
+    pasted with its path only gets its server from the user's other webhooks;
+    the text model names what came without a name, but never a name the user
+    wrote or changed; the ticked ones go into a tile named after their server."""
+    import pie
+    import webhook_dialog
+    import webhook_import
+    asked = []
+
+    def fake_suggest(cfg, items, timeout=90.0):
+        asked.append([i["name"] for i in items])
+        return {n: {"name": f"Modell {n}", "about": "Schaltet etwas."} for n in range(1, len(items) + 1)}
+    monkeypatch.setattr(webhook_import, "suggest", fake_suggest)
+    monkeypatch.setattr(webhook_import, "search", lambda kind, **kw: [])
+    base = "http://192.168.0.20:8123"
+    app.clipboard().setText(f"Licht an: {base}/api/webhook/licht-{WEBHOOK_KEY}\n"
+                            f"{base}/api/webhook/-{WEBHOOK_KEY[::-1]}")
+    cfg = dict(core.DEFAULT_CONFIG, polish_enabled=True, pie_count=6,
+               polish_modes=[{"name": "Haus", "instructions": "", "target": "webhook", "output": "quiet",
+                              "webhook": f"{base}/api/webhook/haus-{WEBHOOK_KEY}"}])
+    dlg = gui.SettingsDialog(cfg)
+    automation = (f"alias: Kaffee\ntriggers:\n  - trigger: webhook\n    webhook_id: kaffee-{WEBHOOK_KEY}\n"
+                  "actions:\n  - action: switch.turn_on\n")
+
+    def fake_exec(self):
+        assert self.items and "Licht an" in self.paste.toPlainText()      # from the clipboard
+        assert wait_for(lambda: not self._naming, app)
+        assert asked == [["Licht an", ""]]
+        names = [self.tree.topLevelItem(i).text(0) for i in range(self.tree.topLevelItemCount())]
+        assert names == ["Licht an", "Modell 2"]                         # the user's name stays
+        assert "Schaltet etwas." in self.tree.topLevelItem(1).text(1)
+        self.tree.topLevelItem(1).setText(0, "Steckdose")                # renamed by the user
+        self.paste.setPlainText(self.paste.toPlainText() + "\n" + automation)
+        self._read()
+        assert self.server_box.isVisible() or not self.isVisible()
+        assert self.servers() == {webhook_import.HA: base}               # from the entry "Haus"
+        assert wait_for(lambda: len(asked) == 2 and not self._naming, app)
+        assert asked[1] == ["Kaffee"]                                    # only what is new goes to the model
+        names = [self.tree.topLevelItem(i).text(0) for i in range(self.tree.topLevelItemCount())]
+        assert names == ["Licht an", "Steckdose", "Kaffee"]
+        self.tree.topLevelItem(0).setCheckState(0, gui.Qt.CheckState.Unchecked)
+        assert self.add_btn.isEnabled() and "2" in self.status.text()
+        self._accept()
+        return gui.QDialog.DialogCode.Accepted
+    monkeypatch.setattr(webhook_dialog.WebhooksDialog, "exec", fake_exec)
+    dlg._add_webhooks()
+    assert dlg.pl_ring.open_tile == "Home Assistant"
+    v = dlg.values()
+    tile = next(t for t in v["pie_tiles"] if t["name"] == "Home Assistant")
+    assert tile["slots"][:2] == ["mode:Steckdose", "mode:Kaffee"]
+    made = {m["name"]: m for m in v["polish_modes"]}
+    assert made["Kaffee"] == {"name": "Kaffee", "instructions": "", "target": "webhook", "output": "quiet",
+                              "webhook": f"{base}/api/webhook/kaffee-{WEBHOOK_KEY}"}
+    assert made["Steckdose"]["webhook"] == f"{base}/api/webhook/-{WEBHOOK_KEY[::-1]}"
+    assert pie.ring(dict(dlg.cfg, **v))
+    app.clipboard().clear()
+
+
+def test_a_name_in_the_address_stays_and_the_text_model_only_says_what_it_does(app, monkeypatch):
+    import webhook_dialog
+    import webhook_import
+    monkeypatch.setattr(webhook_import, "suggest", lambda cfg, items, timeout=90.0: {
+        1: {"name": "Outlet", "about": "Schaltet die Steckdose."}, 2: {"name": "Lamp", "about": "Schaltet Licht."}})
+    base = "http://192.168.0.20:8123/api/webhook/"
+    dlg = webhook_dialog.WebhooksDialog({}, {}, 6, "")
+    dlg.paste.setPlainText(f"{base}steckdose-{WEBHOOK_KEY}\n{base}-{WEBHOOK_KEY[::-1]}")
+    dlg._read()
+    assert wait_for(lambda: not dlg._naming, app)
+    rows = [dlg.tree.topLevelItem(i) for i in range(dlg.tree.topLevelItemCount())]
+    assert [r.text(0) for r in rows] == ["Steckdose", "Lamp"]
+    assert rows[0].text(1).startswith("Schaltet die Steckdose.")
+
+
+def test_a_dropped_file_is_read_and_a_webhook_on_the_circle_is_not_offered_again(app, monkeypatch, tmp_path):
+    import json
+    from PyQt6.QtCore import QMimeData, QUrl
+    import webhook_dialog
+    import webhook_import
+    monkeypatch.setattr(webhook_import, "suggest", lambda cfg, items, timeout=90.0: None)
+    monkeypatch.setattr(webhook_import, "search", lambda kind, **kw: ["http://127.0.0.1:5678"])
+    flow = {"name": "Mail sortieren", "active": True, "nodes": [
+        {"type": "n8n-nodes-base.webhook", "name": "Webhook", "parameters": {"path": "mail", "httpMethod": "POST"}}]}
+    path = tmp_path / "workflow.json"
+    path.write_text(json.dumps(flow), encoding="utf-8")
+    dlg = webhook_dialog.WebhooksDialog({}, {HOOK: "Licht"}, 3, "Haus")
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(path))])
+    dlg.paste.insertFromMimeData(mime)
+    assert "workflow.json (1)" in dlg.files_label.text() and not dlg.paste.toPlainText()
+    assert wait_for(lambda: dlg.servers().get(webhook_import.N8N) == "http://127.0.0.1:5678", app)
+    dlg.paste.setPlainText(HOOK)
+    dlg._read()
+    rows = [dlg.tree.topLevelItem(i) for i in range(dlg.tree.topLevelItemCount())]
+    assert rows[0].text(0) == "Brepper secret"
+    assert rows[0].text(1).startswith("Already on your circle as \"Licht\".")
+    assert not rows[0].flags() & gui.Qt.ItemFlag.ItemIsUserCheckable and rows[0].data(0, gui.Qt.ItemDataRole.CheckStateRole) is None
+    assert rows[1].text(0) == "Mail sortieren" and rows[1].checkState(0) == gui.Qt.CheckState.Checked
+    assert wait_for(lambda: dlg._no_model, app)
+    assert dlg._ticked() == [{"name": "Mail sortieren", "url": "http://127.0.0.1:5678/webhook/mail",
+                              "output": "quiet", "kind": webhook_import.N8N}]
+    assert "\"Haus\" (3 free)" in dlg.status.text() and "Already on your circle: Licht." in dlg.status.text()
+    assert wait_for(lambda: not dlg._naming, app)
+    dlg.tree.topLevelItem(1).setCheckState(0, gui.Qt.CheckState.Unchecked)
+    assert dlg.status.text().startswith("Already on your circle: Licht. Nothing new to add.")
+    assert not dlg.add_btn.isEnabled()
+
+
+def test_try_it_sends_a_test_and_shows_what_came_back(app, monkeypatch):
+    import webhook
+    sent = []
+    monkeypatch.setattr(webhook, "send", lambda url, body, timeout=None: sent.append((url, body)) or "Licht an")
+    dlg = gui.SettingsDialog(dict(core.DEFAULT_CONFIG))
+    dlg._new_mode()
+    dlg.entry_target.setCurrentIndex(dlg.entry_target.findData("webhook"))
+    dlg.entry_url.setText(HOOK)
+    dlg._try_webhook()
+    assert wait_for(lambda: "Licht an" in dlg.entry_url_note.text(), app)
+    assert sent[0][0] == HOOK and sent[0][1]["text"] == "Test from Brepper" and sent[0][1]["app"] == ""
+    monkeypatch.setattr(webhook, "send", lambda url, body, timeout=None: "")
+    dlg._try_webhook()
+    assert wait_for(lambda: "no text back" in dlg.entry_url_note.text(), app) and dlg.entry_try_btn.isEnabled()
+
+    def down(url, body, timeout=None):
+        raise RuntimeError("homeassistant.local:8123 cannot be reached")
+    monkeypatch.setattr(webhook, "send", down)
+    dlg._try_webhook()
+    assert wait_for(lambda: "Did not arrive: homeassistant.local:8123 cannot be reached" in dlg.entry_url_note.text(),
+                    app)
+
+
+def _hook_mode(output):
+    import pie
+    return {"name": "Haus", "id": "mode:Haus", "target": "webhook", "output": output, "webhook": HOOK,
+            "instructions": "Schalte, was gesagt wird."}
+
+
+def test_a_quiet_webhook_entry_sends_the_words_and_the_window(window, app, monkeypatch):
+    import pie
+    import webhook
+    sent, notes, kept = [], [], []
+    monkeypatch.setattr(webhook, "send", lambda url, body, timeout=None: sent.append((url, body)) or "")
+    monkeypatch.setattr(gui.core, "notify", lambda text, **kw: notes.append(text))
+    monkeypatch.setattr(window, "_remember", lambda text, raw, secs, ctx, mode: kept.append((text, mode)))
+    monkeypatch.setattr(core, "transcribe", lambda audio, c: "Licht im Wohnzimmer an")
+    window.context = wm.WMInfo(app_name="brave", window_title="Rezept - Brave", url="https://example.org/r")
+    windows = len(window._answers)
+    take = (FakeStream(), [np.full((16000, 1), 8000, np.int16)])
+    window._stop_and_transcribe_worker(take, ("brave", "Rezept"), _hook_mode(pie.OUT_QUIET))
+    assert notes == ["Haus: sent \"Licht im Wohnzimmer an\"."] and kept == [("Licht im Wohnzimmer an", "Haus")]
+    url, body = sent[0]
+    assert url == HOOK and body["text"] == "Licht im Wohnzimmer an" and body["entry"] == "Haus"
+    assert body["instructions"] == "Schalte, was gesagt wird." and body["url"] == "https://example.org/r"
+    assert window.typed == [] and len(window._answers) == windows
+    # The window is not sent when Settings > Bot says so.
+    window.cfg["bot_send_context"] = False
+    window._stop_and_transcribe_worker(take, ("brave", "Rezept"), _hook_mode(pie.OUT_QUIET))
+    assert sent[1][1]["title"] == "" and sent[1][1]["text"] == "Licht im Wohnzimmer an"
+
+
+def test_letting_go_on_a_webhook_entry_without_a_word_sends_it_all_the_same(window, app, monkeypatch):
+    import pie
+    import webhook
+    sent, notes, kept, errors = [], [], [], []
+    monkeypatch.setattr(webhook, "send", lambda url, body, timeout=None: sent.append((url, body)) or "")
+    monkeypatch.setattr(gui.core, "notify", lambda text, *a, **kw: notes.append(text))
+    monkeypatch.setattr(window, "_remember", lambda text, raw, secs, ctx, mode: kept.append(text))
+    monkeypatch.setattr(core, "transcribe", lambda audio, c: "")
+    window.bridge.error.connect(errors.append)
+    silence = (FakeStream(), [np.zeros((4000, 1), np.int16)])
+    window._stop_and_transcribe_worker(silence, ("", ""), _hook_mode(pie.OUT_QUIET))
+    assert sent[0][0] == HOOK and sent[0][1]["text"] == "" and sent[0][1]["entry"] == "Haus"
+    assert notes == ["Haus: sent."] and kept == [] and errors == []
+    # An entry whose answer opens a window still wants words.
+    window._stop_and_transcribe_worker((FakeStream(), [np.zeros((4000, 1), np.int16)]), ("", ""),
+                                       _hook_mode(pie.OUT_WINDOW))
+    app.processEvents()
+    assert len(sent) == 1 and errors and errors[0].startswith("Nothing transcribed")
+
+
+def test_an_entry_goes_onto_an_empty_place_only_and_gets_a_name_of_its_own():
+    import json
+    import pie
+    cfg = dict(core.DEFAULT_CONFIG, pie_count=4, pie_slots=["builtin:clean", "", "tile:Haus", ""],
+               polish_modes=[{"name": "Licht", "instructions": "", "target": "webhook", "output": "quiet",
+                              "webhook": HOOK}],
+               pie_tiles=[{"name": "Haus", "count": 4, "slots": ["mode:Licht", "", "", ""]}])
+    assert pie.free_name(cfg, "Steckdose") == "Steckdose"
+    assert pie.free_name(cfg, "licht") == "licht 2" and pie.free_name(cfg, "Haus") == "Haus 2"
+    entry = {"name": "Steckdose", "instructions": "", "target": "webhook", "output": "quiet", "webhook": HOOK + "2"}
+    before = json.dumps(cfg, sort_keys=True)
+    assert not pie.put_entry(cfg, entry, "Haus", 0) and not pie.put_entry(cfg, entry, "", 2)   # taken
+    assert not pie.put_entry(cfg, entry, "Garten", 1) and not pie.put_entry(cfg, entry, "Haus", 9)
+    assert json.dumps(cfg, sort_keys=True) == before
+    assert pie.put_entry(cfg, entry, "Haus", 1)
+    assert cfg["pie_tiles"][0]["slots"] == ["mode:Licht", "mode:Steckdose", "", ""]
+    assert [m["name"] for m in cfg["polish_modes"]] == ["Licht", "Steckdose"]
+    assert pie.put_entry(cfg, dict(entry, name="Kaffee"), "", 3) and cfg["pie_slots"][3] == "mode:Kaffee"
+
+
+def test_a_webhook_copied_becomes_an_entry_by_letting_go_on_an_empty_place_and_saying_its_name(window, app,
+                                                                                               monkeypatch):
+    """The quick way: copy a webhook's address (in Home Assistant), press,
+    go to an empty place of a tile ("+ Webhook"), say its name, let go."""
+    from PyQt6.QtCore import QPoint
+    import pie
+    notes = []
+    monkeypatch.setattr(gui.core, "notify", lambda text, *a, **kw: notes.append(text))
+    base = "http://192.168.0.223:8123/api/webhook/"
+    window.cfg.update(polish_enabled=True, pie_count=4, pie_slots=["builtin:clean", "", "tile:Smart Home", ""],
+                      polish_modes=[{"name": "Haus", "instructions": "", "target": "webhook", "output": "quiet",
+                                     "webhook": HOOK}],
+                      pie_tiles=[{"name": "Smart Home", "count": 4, "slots": ["mode:Haus", "", "", ""]}])
+    # Nothing new on the clipboard: the empty places stay empty.
+    app.clipboard().setText("https://example.org/rezepte/kuchen")
+    window._pie_start()
+    assert [m and m["name"] for m in window._pie_modes] == ["Written text", None, "Smart Home", None]
+    window._pie_stop()
+    app.clipboard().setText(f"{base}-{WEBHOOK_KEY}")
+    window._pie_start()
+    assert [m and m["name"] for m in window._pie_modes] == ["Written text", "+ Webhook", "Smart Home", "+ Webhook"]
+    window._open_tile(2, QPoint(300, 300))
+    assert [m and m["name"] for m in window._pie_modes] == ["Haus", "+ Webhook", "+ Webhook", "+ Webhook"]
+    window.tracker.set_segment(1)
+    chosen = window._pie_stop()
+    assert chosen["id"] == pie.NEW_WEBHOOK_ID and chosen["in_tile"] == "Smart Home" and chosen["place"] == 1
+    monkeypatch.setattr(core, "transcribe", lambda audio, c: "Steckdose.")
+    take = (FakeStream(), [np.full((16000, 1), 8000, np.int16)])
+    window._stop_and_transcribe_worker(take, ("", ""), chosen)
+    app.processEvents()
+    assert window.cfg["pie_tiles"][0]["slots"] == ["mode:Haus", "mode:Steckdose", "", ""]
+    new = window.cfg["polish_modes"][-1]
+    assert new == {"name": "Steckdose", "instructions": "", "target": "webhook", "output": "quiet",
+                   "webhook": f"{base}-{WEBHOOK_KEY}"}
+    assert notes == ["New entry \"Steckdose\" in Smart Home. Let go on it and the webhook goes off."]
+    # Pressed again: it is on the circle, so nothing is offered; the entry is there.
+    window._pie_start()
+    assert [m and m["name"] for m in window._pie_modes] == ["Written text", None, "Smart Home", None]
+    window._pie_stop()
+    # Another one, let go on the circle without a word: named by its address.
+    app.clipboard().setText(f"{base}kaffee-{WEBHOOK_KEY}")
+    window._pie_start()
+    window.tracker.set_segment(3)
+    chosen = window._pie_stop()
+    monkeypatch.setattr(core, "transcribe", lambda audio, c: "")
+    window._stop_and_transcribe_worker((FakeStream(), [np.zeros((4000, 1), np.int16)]), ("", ""), chosen)
+    app.processEvents()
+    assert window.cfg["pie_slots"][3] == "mode:Kaffee" and window.cfg["polish_modes"][-1]["name"] == "Kaffee"
+    # While the settings are open nothing is offered: saving them would drop it.
+    app.clipboard().setText(f"{base}licht-{WEBHOOK_KEY}")
+    window._settings_dlg = object()
+    try:
+        window._pie_start()
+        assert window._pie_modes[1] is None
+        window._pie_stop()
+    finally:
+        window._settings_dlg = None
+
+
+def test_a_quiet_webhook_entry_that_fails_says_so_and_keeps_the_words(window, app, monkeypatch):
+    import pie
+    import webhook
+    notes, kept = [], []
+
+    def down(url, body, timeout=None):
+        raise RuntimeError("homeassistant.local:8123 cannot be reached")
+    monkeypatch.setattr(webhook, "send", down)
+    monkeypatch.setattr(gui.core, "notify", lambda text, **kw: notes.append(text))
+    monkeypatch.setattr(window, "_remember", lambda text, raw, secs, ctx, mode: kept.append(text))
+    window.cfg.update(history_enabled=True)
+    window._send_webhook(_hook_mode(pie.OUT_QUIET), "Licht an", 1.0, ("brave", ""))
+    assert notes == ["Haus: homeassistant.local:8123 did not do it (homeassistant.local:8123 cannot be reached). "
+                     "Your words are in the history."]
+    assert kept == ["Licht an"] and window.typed == []
+
+
+def test_a_typed_webhook_entry_types_what_came_back(window, app, monkeypatch):
+    import pie
+    import webhook
+    notes = []
+    monkeypatch.setattr(gui.core, "notify", lambda text, **kw: notes.append(text))
+    monkeypatch.setattr(webhook, "send", lambda url, body, timeout=None: "Sehr geehrte Frau Weber,")
+    window._send_webhook(_hook_mode(pie.OUT_TYPE), "schreib frau weber", 1.0, ("", ""))
+    assert wait_for(lambda: window.typed == ["Sehr geehrte Frau Weber, "], app)
+    monkeypatch.setattr(webhook, "send", lambda url, body, timeout=None: "")
+    window._send_webhook(_hook_mode(pie.OUT_TYPE), "licht an", 1.0, ("", ""))
+    app.processEvents()
+    assert notes == ["Haus: sent. No text came back to type."] and window.typed == ["Sehr geehrte Frau Weber, "]
+
+    def down(url, body, timeout=None):
+        raise RuntimeError("n8n.example.org: HTTP 404")
+    monkeypatch.setattr(webhook, "send", down)
+    window._send_webhook(_hook_mode(pie.OUT_TYPE), "schreib frau weber", 1.0, ("", ""))
+    assert wait_for(lambda: window.typed[-1:] == ["schreib frau weber "], app)    # typed as spoken
+    assert "n8n.example.org: HTTP 404" in notes[-1]
+
+
+def test_a_webhook_entry_answers_in_the_window_and_follow_ups_keep_its_session(window, app, monkeypatch):
+    import pie
+    import webhook
+    sent = []
+    monkeypatch.setattr(webhook, "send", lambda url, body, timeout=None, http=None: sent.append(body)
+                        or f"Antwort {len(sent)}")
+    monkeypatch.setattr(gui, "QCursor", types.SimpleNamespace(pos=lambda: gui.QPoint(300, 300)))
+    mode = _hook_mode(pie.OUT_WINDOW)
+    window.cfg.update(polish_modes=[{k: mode[k] for k in ("name", "target", "output", "webhook", "instructions")}])
+    window.context = wm.WMInfo(app_name="brave", window_title="Rezept - Brave", selection="200 g Mehl")
+    window.on_ask_webhook("Wie viel ist das in Tassen?", mode)
+    win = window._answers[-1]
+    try:
+        assert wait_for(lambda: win.text() == "Antwort 1" and not win.busy(), app)
+        win.input.setPlainText("Und in Löffeln?")
+        win._submit()
+        assert wait_for(lambda: win.text() == "Antwort 2" and not win.busy(), app)
+        first, second = sent
+        assert (first["text"], first["selection"], first["follow_up"]) == ("Wie viel ist das in Tassen?",
+                                                                           "200 g Mehl", False)
+        assert (second["text"], second["follow_up"], second["title"]) == ("Und in Löffeln?", True, "Rezept - Brave")
+        assert first["session_id"] and first["session_id"] == second["session_id"] == win.conversation["id"]
+        kept = gui.conversations.load(window.cfg)[0]
+        assert kept["backend"] == "webhook" and kept["model"] == "Haus"
+        assert gui.HistoryWindow._bot_label(kept) == "Haus"
+        # The entry no longer sends to a webhook: a follow-up says so.
+        window.cfg["polish_modes"] = []
+        win.input.setPlainText("Noch was?")
+        win._submit()
+        assert wait_for(lambda: "no longer sends to a webhook" in win.status.text(), app)
+    finally:
+        win.close()
+
+
+def test_with_a_webhook_entry_the_address_is_read_at_the_press(window, monkeypatch):
+    deep = []
+    backend = types.SimpleNamespace(get_info=lambda deep=True: deep_seen(deep))
+
+    def deep_seen(d):
+        deep.append(d)
+        return wm.WMInfo()
+    monkeypatch.setattr(gui.wm, "get_backend", lambda: backend)
+    window.cfg.update(bot_url="", polish_modes=[])
+    window._capture_context()
+    window._context_thread.join(2)
+    window.cfg["polish_modes"] = [{"name": "Haus", "target": "webhook", "webhook": HOOK, "instructions": ""}]
+    window._capture_context()
+    window._context_thread.join(2)
+    assert deep == [False, True]
+
+
+def test_an_agent_entry_gets_the_address_copied_from_a_browser(window, monkeypatch):
+    """No address from the accessibility layer: copied out of the address
+    bar, for the agent only, and only with the context switched on."""
+    copied = []
+    monkeypatch.setattr(gui.address_copy, "possible", lambda info: True)
+    monkeypatch.setattr(gui.address_copy, "copy_url", lambda wid: copied.append(wid) or "https://example.org/a")
+    window._press_wid = 42
+    window.context = gui.wm.WMInfo(app_name="brave", window_title="A - Brave")
+    window._copy_address()
+    assert copied == [42] and window.context.url == "https://example.org/a"
+    assert window.context.url_source == "copied"
+    assert "Address: https://example.org/a" in gui.bot.context_text(window.context)
+    window.context = gui.wm.WMInfo(app_name="brave", window_title="A - Brave")
+    window.cfg["bot_send_context"] = False
+    window._copy_address()
+    assert copied == [42] and window.context.url == ""
+
+
+def test_skills_can_be_added_with_how_their_answer_comes_back(app, monkeypatch):
+    import pie
+    import skills_dialog
+    found = [{"target": "bot", "label": "Hermes", "note": "",
+              "skills": [{"name": "notes", "description": "notes", "category": ""}]}]
+    dlg = gui.SettingsDialog(dict(core.DEFAULT_CONFIG, polish_enabled=True, pie_count=6))
+
+    def fake_exec(self):
+        self._fill(found)
+        self.list.item(0).setCheckState(gui.Qt.CheckState.Checked)
+        self.output_box.setCurrentIndex(self.output_box.findData(pie.OUT_QUIET))
+        self._accept()
+        return gui.QDialog.DialogCode.Accepted
+    monkeypatch.setattr(skills_dialog.SkillsDialog, "start", lambda self, cfg: None)
+    monkeypatch.setattr(skills_dialog.SkillsDialog, "exec", fake_exec)
+    dlg._add_skills()
+    made = [m for m in dlg.values()["polish_modes"] if m.get("skill")]
+    assert made[0]["output"] == pie.OUT_QUIET
+    entry = pie.mode_entry({"bot_url": "http://x/v1"}, made[0], "notes")
+    assert entry["output"] == pie.OUT_QUIET
+    dlg._show_entry(pie.mode_id("notes"))
+    assert dlg.entry_output.currentData() == pie.OUT_QUIET
+
+
+def _picture(w=40, h=30):
+    from PyQt6.QtGui import QImage
+    image = QImage(w, h, QImage.Format.Format_RGB32)
+    image.fill(0x336699)
+    return image
+
+
+def _pictures_sent(messages):
+    user = [m for m in messages if m["role"] == "user"][0]["content"]
+    return 0 if isinstance(user, str) else sum(part.get("type") == "image_url" for part in user)
+
+
+def test_a_typed_entry_sends_the_picture_of_the_window_like_the_answer_window(window, app, monkeypatch):
+    """A LinkedIn profile behind the message box: the agent must see it to
+    write the personal sentence, though its answer is typed in."""
+    asked = []
+
+    class FakeClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        def stream(self, messages, previous=""):
+            asked.append(messages)
+            yield "Hallo Herr Beispiel,"
+    monkeypatch.setattr(gui.bot, "BotClient", FakeClient)
+    window.cfg.update(bot_url="http://x/v1", bot_send_screenshot=True, bot_send_context=True)
+    window.context = wm.WMInfo(app_name="brave", window_title="Profil | LinkedIn")
+    window.context_image, window.sources = _picture(), []
+    pictures = window._agent_pictures()
+    assert window._agent_text("bot", "", "", "Use your skill \"linkedin\".", "los", own=True,
+                              pictures=pictures) == "Hallo Herr Beispiel,"
+    assert _pictures_sent(asked[0]) == 1
+
+    # With pictures off in Settings nothing but the words and the window's name go.
+    window.cfg["bot_send_screenshot"] = False
+    window._agent_text("bot", "", "", "x", "los", pictures=window._agent_pictures())
+    assert _pictures_sent(asked[1]) == 0
+
+
+def test_a_typed_entry_sends_the_windows_gathered_by_double_click(window, app, monkeypatch):
+    asked = []
+
+    class FakeClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        def stream(self, messages, previous=""):
+            asked.append(messages)
+            yield "ok"
+    monkeypatch.setattr(gui.bot, "BotClient", FakeClient)
+    window.cfg.update(bot_url="http://x/v1", bot_send_screenshot=True, bot_send_context=True)
+    window.context = wm.WMInfo(app_name="brave", window_title="Nachrichten | LinkedIn")
+    window.context_image = _picture()
+    window.sources = [{"wid": 1, "title": "Profil", "info": wm.WMInfo(window_title="Profil"), "image": _picture(),
+                       "thread": None},
+                      {"wid": None, "title": "", "info": wm.WMInfo(area=True), "image": _picture(20, 20),
+                       "thread": None, "area": True}]
+    pictures = window._agent_pictures()
+    assert window.sources == []                       # used up, as an answer window would
+    window._agent_text("bot", "", "", "x", "los", pictures=pictures)
+    assert _pictures_sent(asked[0]) == 2              # the two gathered, not the window at the press
+    assert "Window 2" in asked[0][0]["content"]
+
+
+def test_a_typed_entry_leaves_the_window_picture_out_when_text_is_marked(window, app, monkeypatch):
+    asked = []
+
+    class FakeClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        def stream(self, messages, previous=""):
+            asked.append(messages)
+            yield "ok"
+    monkeypatch.setattr(gui.bot, "BotClient", FakeClient)
+    window.cfg.update(bot_url="http://x/v1", bot_send_screenshot=True, bot_send_context=True)
+    window.context = wm.WMInfo(app_name="brave", selection="ein markierter Satz")
+    window.context_image, window.sources = _picture(), []
+    window._agent_text("bot", "", "", "x", "los", pictures=window._agent_pictures())
+    assert _pictures_sent(asked[0]) == 0
+
+
+def test_space_after_can_be_switched_off(window, app):
+    window.space_box.setChecked(False)
+    assert window.cfg["trailing_space"] is False
+    window.on_transcribed("eins zwei")
+    assert wait_for(lambda: window.typed == ["eins zwei"], app)
+    window.space_box.setChecked(True)
+    window.on_transcribed("drei")
+    assert wait_for(lambda: window.typed == ["eins zwei", "drei "], app)
+
+
+class FakeLive:
+    """A running take decoded while it runs (core.start_live_take): the text
+    comes through window._on_live_text in the tests."""
+    pieces = 0
+
+    def __init__(self):
+        self.cancelled = False
+
+    def cancel(self):
+        self.cancelled = True
+
+    def finish(self, audio):
+        return None
+
+
+def _circle_with_live_text(window, monkeypatch):
+    from PyQt6.QtCore import QPoint
+    where = _real_pointer(monkeypatch, (500, 400))
+    live = FakeLive()
+    monkeypatch.setattr(core, "start_live_take", lambda cfg, read, on_text: live)
+    got = []
+    monkeypatch.setattr(core, "transcribe", lambda audio, c, **kw: got.append(kw.get("live")) or "Hallo Welt.")
+    monkeypatch.setattr(gui.polish, "polish", lambda cfg, raw, *ctx, mode="", **kw: f"[{mode}] {raw}")
+    window.cfg.update(mode="ptt", polish_enabled=True, pie_count=4, pie_slots=["mode:Englisch", "", "mode:Kurz", ""],
+                      polish_modes=[{"name": "Englisch", "instructions": "EN"}, {"name": "Kurz", "instructions": "SHORT"}])
+    window.on_press()
+    window._pie_tick()
+    return where, live, got
+
+
+def rest(window):
+    """The pointer has rested long enough for the card."""
+    import pie
+    window._live_still_since -= pie.CARD_STILL_S + 0.1
+    window._pie_tick()
+
+
+def test_the_text_so_far_takes_the_place_of_the_circle_while_the_pointer_rests(window, app, monkeypatch):
+    from PyQt6.QtCore import QPoint
+    where, live, got = _circle_with_live_text(window, monkeypatch)
+    centre = QPoint(window._pie.centre)
+    window._pie_tick()
+    window._on_live_text("Hallo zusammen, kurz zum Termin.")
+    window._pie_tick()
+    assert window._pie.isVisible() and window._live_card is None          # not rested long enough yet
+    where["pos"] = centre + QPoint(3, 2)                                  # a tremble is no move
+    rest(window)
+    card = window._live_card
+    assert card.isVisible() and not window._pie.isVisible()
+    assert card.text == "Hallo zusammen, kurz zum Termin." and card.place == ""   # the centre: as spoken
+    window._on_live_text("Hallo zusammen, kurz zum Termin. Wir brauchen die Zahlen.")
+    assert card.text.endswith("die Zahlen.")
+    # Over the card the pointer moves freely and chooses nothing.
+    where["pos"] = centre + QPoint(0, -100)                               # where Englisch would be
+    window._pie_tick()
+    assert card.isVisible() and card.place == ""
+    # Out of the card: a slip over the edge keeps it, a moment out brings the circle back where it was.
+    pie = gui.pie
+    where["pos"] = centre + QPoint(0, -(pie.CARD_SIDE // 2 + pie.CARD_LEAVE_PX + 20))
+    window._pie_tick()
+    assert card.isVisible()
+    window._live_left_at -= pie.CARD_LEAVE_S + 0.01
+    window._pie_tick()
+    assert window._pie.isVisible() and not card.isVisible() and window._pie.centre == centre
+    rest(window)
+    assert card.isVisible() and card.place == "Englisch"                  # resting chose nothing: it points there
+    where["pos"] = centre + QPoint(0, 100)                                # down over the card, to read
+    window._pie_tick()
+    assert card.isVisible() and card.place == "Englisch"
+    window.on_release()
+    assert not card.isVisible()
+    assert wait_for(lambda: window.typed, app)
+    assert window.typed == ["[EN] Hallo Welt. "] and got == [live]         # Englisch, and the take went to transcribe
+
+
+def test_the_text_card_can_be_switched_off(window, app, monkeypatch):
+    where, live, got = _circle_with_live_text(window, monkeypatch)
+    window.cfg["live_card"] = False
+    window._on_live_text("Schon etwas gesagt.")
+    rest(window)
+    assert window._live_card is None and window._pie.isVisible()
+
+
+def test_the_card_scrolls_and_new_words_keep_the_place_read(app):
+    import pie
+    from PyQt6.QtCore import QPoint, Qt
+    card = pie.LiveCard()
+    long = " ".join(["Ein Satz mit einigen Wörtern darin."] * 30)
+    card.set_content(long, "", "1:00")
+    card.show_at(QPoint(600, 500))
+    card.grab()
+    assert card.scroll == 0 and card._overflow() > 0
+    from PyQt6.QtCore import QPointF
+    from PyQt6.QtGui import QWheelEvent
+    up = QWheelEvent(QPointF(10, 10), QPointF(10, 10), QPoint(0, 0), QPoint(0, 120),
+                     Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+    card.wheelEvent(up)
+    assert card.scroll == 48
+    card.set_content(long + " Und noch ein ganz neuer Satz, der eine weitere Zeile braucht und mehr.")
+    assert card.scroll > 48                                               # the lines read stay in view
+    card.hide()
+
+
+def test_esc_throws_the_live_take_away_with_its_card(window, app, monkeypatch):
+    where, live, got = _circle_with_live_text(window, monkeypatch)
+    window._on_live_text("Schon etwas gesagt.")
+    rest(window)
+    assert window._live_card.isVisible()
+    window.cancel_recording()
+    assert live.cancelled and not window._live_card.isVisible() and window._live_take is None
+
+
+def test_a_click_while_the_card_shows_picks_no_place_unseen(window, app, monkeypatch):
+    from PyQt6.QtCore import QPoint
+    where, live, got = _circle_with_live_text(window, monkeypatch)
+    window._on_live_text("Schon etwas gesagt.")
+    where["pos"] = window._pie.centre + QPoint(0, -100)   # over Englisch, but the circle is hidden
+    window._pie_tick()
+    rest(window)
+    assert window._live_card.isVisible()
+    window.on_click()
+    assert window._pie_lock is None
+
+
+def test_resting_before_any_text_shows_the_card_as_soon_as_text_comes(window, app, monkeypatch):
+    where, live, got = _circle_with_live_text(window, monkeypatch)
+    rest(window)
+    assert window._pie.isVisible() and window._live_card is None          # nothing heard yet: the circle stays
+    window._on_live_text("Jetzt kommt Text.")
+    window._pie_tick()
+    assert window._live_card.isVisible() and not window._pie.isVisible()
+
+
+def test_the_card_comes_back_in_a_circle_opened_again_from_the_pill(window, app, monkeypatch):
+    """A click folds the circle into the pill; resting on the pill opens it
+    again, and resting there the card shows the text once more. The release
+    takes the place the card names."""
+    from PyQt6.QtCore import QPoint
+    where, live, got = _circle_with_live_text(window, monkeypatch)
+    window._on_live_text("Erst etwas gesagt.")
+    c = QPoint(window._pie.centre)
+    where["pos"] = QPoint(c.x(), c.y() - 100)                             # Englisch at 12 o'clock
+    window._pie_tick()
+    window.on_click()                                                     # picked: folds into the pill
+    assert window._pill.isVisible() and window._pie_lock is not None
+    where["pos"] = window._pill.geometry().center()
+    window._pie_tick()
+    window._pill_hover_since -= 1
+    window._pie_tick()
+    assert window._pie.isVisible() and window._pie_reopened
+    r = QPoint(window._pie.centre)
+    where["pos"] = QPoint(r.x(), r.y() + 100)                             # onto Kurz at 6 o'clock
+    window._pie_tick()
+    window._on_live_text("Erst etwas gesagt. Dann mehr.")
+    rest(window)
+    card = window._live_card
+    assert card is not None and card.isVisible() and not window._pie.isVisible()
+    assert card.text.endswith("Dann mehr.") and card.place == "Kurz"
+    where["pos"] = QPoint(r.x(), r.y() - 100)                             # over the card: chooses nothing
+    window._pie_tick()
+    assert card.isVisible() and card.place == "Kurz"
+    window.on_release()
+    assert not card.isVisible()
+    assert wait_for(lambda: window.typed, app)
+    assert window.typed == ["[SHORT] Hallo Welt. "]
+
+
+def test_the_card_keeps_the_pick_of_a_circle_opened_again_when_resting_off_its_places(window, app, monkeypatch):
+    """Opened again from the pill, the pointer off the circle's places (not
+    yet far enough to fold it): the place clicked before counts, and the
+    card names it."""
+    from PyQt6.QtCore import QPoint
+    where, live, got = _circle_with_live_text(window, monkeypatch)
+    window._on_live_text("Etwas gesagt.")
+    c = QPoint(window._pie.centre)
+    where["pos"] = QPoint(c.x(), c.y() - 100)
+    window._pie_tick()
+    window.on_click()
+    where["pos"] = window._pill.geometry().center()
+    window._pie_tick()
+    window._pill_hover_since -= 1
+    window._pie_tick()
+    r = QPoint(window._pie.centre)
+    where["pos"] = QPoint(r.x() + gui.pie.RING + 20, r.y())             # beside the circle, not far
+    window._pie_tick()
+    assert window._pie.isVisible()
+    rest(window)
+    assert window._live_card.isVisible() and window._live_card.place == "Englisch"
+    window.on_release()
+    assert wait_for(lambda: window.typed, app)
+    assert window.typed == ["[EN] Hallo Welt. "]
+
+
+def test_the_card_shows_in_a_tiles_circle_and_the_release_takes_its_entry(window, app, monkeypatch):
+    from PyQt6.QtCore import QPoint
+    where, live, got = _circle_with_live_text(window, monkeypatch)
+    window._pie_stop()
+    window._discard_take()
+    window.recording_active = False
+    window.key_held = False
+    window.cfg.update(**TILE_CFG)
+    window.on_press()
+    window._pie_tick()
+    c = QPoint(window._pie.centre)
+    where["pos"] = QPoint(c.x(), c.y() - 120)                             # onto the tile at 12 o'clock
+    window._pie_tick()
+    window._tile_since -= gui.pie.TILE_DWELL
+    window._pie_tick()
+    assert window._tile is not None
+    window._on_live_text("Bitte an alle.")
+    window._pie_tick()
+    assert not (window._live_card and window._live_card.isVisible())      # the tile just opened: a fresh rest first
+    t = QPoint(window._pie.centre)
+    where["pos"] = QPoint(t.x(), t.y() - 120)                             # Email in the tile
+    window._pie_tick()
+    rest(window)
+    card = window._live_card
+    assert card.isVisible() and card.place == "Mail · Email" and card.text == "Bitte an alle."
+    where["pos"] = QPoint(t.x() + 60, t.y() + 60)                         # over the card
+    window._pie_tick()
+    assert card.isVisible() and window._tile is not None
+    window.on_release()
+    assert wait_for(lambda: window.typed, app)
+    assert window.typed == ["[mail] Hallo Welt. "]

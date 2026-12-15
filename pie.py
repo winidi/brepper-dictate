@@ -24,8 +24,9 @@ import sys
 import threading
 
 from PyQt6.QtCore import QEasingCurve, Qt, QPoint, QPointF, QRectF, QVariantAnimation, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QGuiApplication, QPainter, QPainterPath, QPen
-from PyQt6.QtWidgets import QWidget
+from PyQt6.QtGui import (QColor, QFont, QFontMetrics, QGuiApplication, QLinearGradient, QPainter, QPainterPath, QPen,
+                         QPolygonF)
+from PyQt6.QtWidgets import QLabel, QLineEdit, QWidget
 
 import bot
 import core
@@ -151,14 +152,18 @@ def draw_label(p, box, text):
 # --- what sits where on the circle ----------------------------------------------
 # The places are filled from a list of entries: the configured modes, "written
 # text" (the model tidies the sentence as it was spoken) and a few
-# translations. The centre is always "as spoken" (no model at all).
+# translations. The centre is "as spoken" (no model at all), or written text
+# when the user sets it so (cfg["pie_centre"], centre_writes): then "Verbatim"
+# is an entry to put on a place (VERBATIM_ID).
 # cfg["pie_slots"] holds the ids, the first at 12 o'clock, clockwise; None =
 # the default: written text at the bottom, the modes around it.
 SLOTS = 4        # places on a circle nobody changed; Settings > Circle offers 4, 6 or 8
 COUNTS = (4, 6, 8)
 BOTTOM = 2       # the place at 6 o'clock (of four)
 CLEAN_ID = "builtin:clean"
-ASK_ID = "builtin:ask"       # Ask your bot: the agents set up (bot.py, claude_code.py, pi_agent.py)
+VERBATIM_ID = "builtin:verbatim"   # as spoken, on a place of its own (the centre may write instead)
+CENTRE_VERBATIM, CENTRE_CLEAN = "verbatim", "clean"   # cfg["pie_centre"]
+ASK_ID ="builtin:ask"       # Ask your bot: the agents set up (bot.py, claude_code.py, pi_agent.py)
 # Earlier "Ask Claude" and "Ask Pi" had places of their own; a circle saved
 # back then gets "Ask your bot" there instead (slot_ids).
 ASK_CLAUDE_ID = "builtin:ask_claude"
@@ -167,6 +172,48 @@ ASK_PI_ID = "builtin:ask_pi"
 # side by side: the upper one sends the picture, this one does not.
 ASK_NOPIC_ID = "builtin:ask_nopic"
 ASK_IDS = (ASK_ID, ASK_NOPIC_ID, ASK_CLAUDE_ID, ASK_PI_ID)
+# A tile is a place of the circle that opens a circle of its own: up to
+# eight entries the user put in it (modes, translations, "Ask your bot" …).
+# Resting on it for TILE_DWELL or clicking it opens that circle around the
+# pointer; out past its rim by TILE_LEAVE the circle of before comes back.
+# Saved in cfg["pie_tiles"] as {"name", "count", "slots"}; on the circle a
+# tile sits as "tile:" + its name.
+TILE_PREFIX = "tile:"
+TILE_DWELL = 0.7
+# With pie_confirm a place counts only once the pointer rested on it this
+# long (it fills meanwhile): one passed over when letting go does not.
+CONFIRM_S = 0.25
+TILE_LEAVE = 30
+
+# The last dictation again, through another place: the corner of the square
+# around the circle, bottom right, one seam away from the circle and never
+# past the square. Resting on it for REDO_DWELL opens a circle of the same
+# entries; where the hotkey is let go there, the last dictation goes again
+# (gui.py).
+REDO_DWELL = 1.0
+SEAM = 4                                   # the lines between the places, and the circle's rim
+REDO_EDGE = RING + SEAM / 2                # the circle's outer edge as seen: the square around it has its sides here
+REDO_INNER = REDO_EDGE + SEAM              # the corner's inner edge: one seam out from the circle
+REDO_SLACK = 40                            # past the square, unseen, the corner still counts this far
+
+
+def redo_spot(centre) -> QPoint:
+    """The middle of the corner of the last dictation (where its icon
+    sits), for a circle around centre."""
+    d = (REDO_INNER + REDO_EDGE * math.sqrt(2)) / 2 / math.sqrt(2)
+    return QPoint(round(centre.x() + d), round(centre.y() + d))
+
+
+def on_redo_spot(centre, pos) -> bool:
+    """Is pos on the corner of the last dictation: on it as drawn, or a
+    little past the square in its direction (the pointer may go on), but
+    not beside the circle at three or six o'clock."""
+    dx, dy = pos.x() - centre.x(), pos.y() - centre.y()
+    if dx <= 0 or dy <= 0 or math.hypot(dx, dy) < REDO_INNER:
+        return False
+    if max(dx, dy) <= REDO_EDGE:
+        return True
+    return max(dx, dy) <= REDO_EDGE + REDO_SLACK and min(dx, dy) >= REDO_EDGE / 2
 
 
 def place_count(cfg) -> int:
@@ -191,29 +238,98 @@ def mode_id(name):
     return "mode:" + name
 
 
+def centre_writes(cfg) -> bool:
+    """Does letting go in the centre give written text? Only when the user
+    chose so and written text is on; otherwise the centre is as spoken."""
+    return cfg.get("pie_centre") == CENTRE_CLEAN and bool(cfg.get("polish_enabled"))
+
+
+def centre_label(cfg) -> str:
+    """What the centre says on the circle, the pill and the card."""
+    return tr("Written text") if centre_writes(cfg) else tr("Verbatim")
+
+
+def clean_entry(cfg) -> dict:
+    """"Written text" as an entry, as the circle offers it: the centre uses
+    it when it writes (centre_writes)."""
+    clean = {"id": CLEAN_ID, "name": tr("Written text"), "instructions": builtin_instructions(cfg, CLEAN_ID)}
+    style = (cfg.get("pie_styles") or {}).get(CLEAN_ID)
+    if isinstance(style, str):
+        clean["style"] = style
+    return clean
+
+
+def builtin_default(entry_id) -> str:
+    """The instructions a built-in entry has until the user writes their own:
+    a translation says what to translate into; written text and "Ask your
+    bot" have none (the written-text rules, the question as said)."""
+    if entry_id.startswith("builtin:lang:"):
+        english = dict(LANGUAGES).get(entry_id.rsplit(":", 1)[1])
+        return f"Translate the text into natural {english}." if english else ""
+    return ""
+
+
+def builtin_instructions(cfg, entry_id) -> str:
+    """A built-in entry's instructions: the user's own (pie_instructions),
+    else its default."""
+    own = (cfg.get("pie_instructions") or {}).get(entry_id)
+    return own.strip() if isinstance(own, str) and own.strip() else builtin_default(entry_id)
+
+
+def tile_id(name) -> str:
+    return TILE_PREFIX + name
+
+
+def is_tile(entry_id) -> bool:
+    return isinstance(entry_id, str) and entry_id.startswith(TILE_PREFIX)
+
+
+def tiles_for(cfg) -> list:
+    """The user's tiles, each {"name", "count", "slots"}: its places hold
+    entry ids ("" empty), never another tile."""
+    out, seen = [], set()
+    for t in cfg.get("pie_tiles") or []:
+        if not isinstance(t, dict):
+            continue
+        name = str(t.get("name") or "").strip()
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        count = t.get("count") if t.get("count") in COUNTS else SLOTS
+        slots = ["" if is_tile(x) else str(x or "") for x in (t.get("slots") or []) if isinstance(x, (str, type(None)))]
+        out.append({"name": name, "count": count, "slots": fit_slots(slots, count)})
+    return out
+
+
 def catalog(cfg, modes=None):
     """Everything that can be put on the circle, as dicts with id, name and
-    instructions."""
+    instructions; the tiles last (with "tile": True)."""
     out, seen = [], set()
     for m in (modes_for(cfg) if modes is None else modes):
         name = (m.get("name") or "").strip()
         if name and name not in seen:
             seen.add(name)
             out.append(mode_entry(cfg, m, name))
-    out.append({"id": CLEAN_ID, "name": tr("Written text"), "instructions": ""})
+    out.append(clean_entry(cfg))
+    out.append({"id": VERBATIM_ID, "name": tr("Verbatim"), "instructions": ""})
     out.extend(ask_entries(cfg))
     for code, english in LANGUAGES:
-        out.append({"id": "builtin:lang:" + code, "name": tr(english),
-                    "instructions": f"Translate the text into natural {english}."})
+        entry_id = "builtin:lang:" + code
+        out.append({"id": entry_id, "name": tr(english), "instructions": builtin_instructions(cfg, entry_id)})
+    for t in tiles_for(cfg):
+        out.append({"id": tile_id(t["name"]), "name": t["name"], "instructions": "", "tile": True})
     return out
 
 
 # Where a mode's words go: "" the written-text model (as ever), an agent
-# ("bot", "claude", "pi"), or "choose": the agent is picked on the circle's
-# arcs, as with "Ask your bot". What comes back: OUT_WINDOW the answer
-# window (Insert, follow-ups), OUT_TYPE typed where the cursor is.
-TARGETS = ("", "bot", "claude", "pi", "choose")
-OUT_WINDOW, OUT_TYPE = "window", "type"
+# ("bot", "claude", "pi"), "choose": the agent is picked on the circle's
+# arcs, as with "Ask your bot", or "webhook": an address of the user's own
+# (Home Assistant, n8n …, webhook.py). What comes back: OUT_WINDOW the answer
+# window (Insert, follow-ups), OUT_TYPE typed where the cursor is, OUT_QUIET
+# nothing: done in the background, a short message (a note, a switch).
+TARGETS = ("", "bot", "claude", "pi", "choose", "webhook")
+OUT_WINDOW, OUT_TYPE, OUT_QUIET = "window", "type", "quiet"
+OUTPUTS = (OUT_WINDOW, OUT_TYPE, OUT_QUIET)
 
 
 def is_agent_mode(entry) -> bool:
@@ -221,15 +337,100 @@ def is_agent_mode(entry) -> bool:
     return (entry or {}).get("target") in ("bot", "claude", "pi", "choose")
 
 
+def is_webhook_mode(entry) -> bool:
+    """A mode whose words go to a webhook (webhook.py)."""
+    return (entry or {}).get("target") == "webhook"
+
+
+def has_webhook(cfg) -> bool:
+    """Does an entry send to a webhook? Then the window's address and
+    marked text are read at the press, as for an agent."""
+    return any(m.get("target") == "webhook" and (m.get("webhook") or "").strip() for m in modes_for(cfg))
+
+
+NEW_WEBHOOK_ID = "new:webhook"   # an empty place offering the webhook on the clipboard (gui.py)
+
+
+def move_style_into_entries(cfg) -> bool:
+    """Older settings had one style sample for all and one email signature
+    (polish_style, polish_signature). Now each entry has its own: give them
+    to the entries that go to the written-text model (the signature to those
+    whose instructions ask for it, like Email) and to "Written text", and
+    empty the old ones. True when cfg changed (then save it)."""
+    import polish
+    style = (cfg.get("polish_style") or "").strip()
+    signature = (cfg.get("polish_signature") or "").strip()
+    if not style and not signature:
+        return False
+    modes = [dict(m) for m in modes_for(cfg)]
+    for m in modes:
+        if m.get("target"):
+            continue
+        if style and not m.get("style"):
+            m["style"] = style
+        if signature and polish.SIGNATURE_MARK in (m.get("instructions") or "") and not m.get("signature"):
+            m["signature"] = signature
+    cfg["polish_modes"] = modes
+    if style:
+        cfg["pie_styles"] = {**(cfg.get("pie_styles") or {}), CLEAN_ID: style}
+    cfg["polish_style"] = cfg["polish_signature"] = ""
+    return True
+
+
+def free_name(cfg, name) -> str:
+    """name, or "name 2", "name 3" … when an entry or a tile has it already."""
+    taken = {str(m.get("name", "")).strip().casefold() for m in modes_for(cfg)}
+    taken |= {t["name"].casefold() for t in tiles_for(cfg)}
+    out, n = name, 2
+    while out.casefold() in taken:
+        out, n = f"{name} {n}", n + 1
+    return out
+
+
+def put_entry(cfg, entry, tile, place) -> bool:
+    """A new own entry (as in polish_modes) onto an empty place: of the tile
+    named tile, or of the circle when tile is "". False, and cfg as it was,
+    when that place is not empty (any more)."""
+    if tile:
+        current = next((t for t in tiles_for(cfg) if t["name"] == tile), None)
+        raw = next((t for t in cfg.get("pie_tiles") or []
+                    if isinstance(t, dict) and str(t.get("name") or "").strip() == tile), None)
+        if current is None or raw is None or not 0 <= place < len(current["slots"]) or current["slots"][place]:
+            return False
+        slots = list(current["slots"])
+        slots[place] = mode_id(entry["name"])
+        raw["slots"] = slots
+    else:
+        slots = slot_ids(cfg)
+        if not 0 <= place < len(slots) or slots[place]:
+            return False
+        slots[place] = mode_id(entry["name"])
+        cfg["pie_slots"] = slots
+    cfg["polish_modes"] = [dict(m) for m in modes_for(cfg)] + [dict(entry)]
+    return True
+
+
 def mode_entry(cfg, m, name) -> dict:
     """A mode as an entry of the circle. One for an agent carries the agent
     (backend) or, for "choose", the arcs to pick it; while that agent is not
-    set up it waits ("setup") and its place stays empty when dictating."""
+    set up it waits ("setup") and its place stays empty when dictating. One
+    for a webhook carries its address and waits until it has a valid one."""
     entry = {"id": mode_id(name), "name": name, "instructions": m.get("instructions", "")}
+    for key in ("style", "signature"):       # for the written-text model: how you write, what ends it
+        if isinstance(m.get(key), str):
+            entry[key] = m[key]
+    if m.get("skill"):
+        entry["skill"] = m["skill"]          # made from an agent's skill (skills.entry_for)
     target = m.get("target") or ""
     if target not in TARGETS or not target:
         return entry
-    entry.update(target=target, output=OUT_TYPE if m.get("output") == OUT_TYPE else OUT_WINDOW)
+    entry.update(target=target, output=m.get("output") if m.get("output") in OUTPUTS else OUT_WINDOW)
+    if target == "webhook":
+        import webhook
+        entry["webhook"] = (m.get("webhook") or "").strip()
+        if not webhook.valid_url(entry["webhook"]):
+            entry["setup"] = True
+        return entry
     found = agents(cfg)
     if target == "choose":
         backend, children = agent_tree(found)
@@ -277,7 +478,7 @@ def ask_entry(cfg) -> dict:
     agent it is still offered for the circle ("setup"), so it can be placed;
     it then waits for an agent under Settings > Bot."""
     found = agents(cfg)
-    ask = {"id": ASK_ID, "name": tr("Ask your bot"), "instructions": ""}
+    ask = {"id": ASK_ID, "name": tr("Ask your bot"), "instructions": builtin_instructions(cfg, ASK_ID)}
     if not found:
         return dict(ask, setup=True)
     backend, children = agent_tree(found)
@@ -298,7 +499,8 @@ def ask_entries(cfg) -> list:
     if not two_ask_places(cfg):
         return [ask]
     return [dict(ask, name=tr("Ask with picture"), picture=True, camera="on"),
-            dict(ask, id=ASK_NOPIC_ID, name=tr("Ask without picture"), picture=False, camera="off")]
+            dict(ask, id=ASK_NOPIC_ID, name=tr("Ask without picture"), picture=False, camera="off",
+                 instructions=builtin_instructions(cfg, ASK_NOPIC_ID))]
 
 
 def default_slots(cfg, modes=None):
@@ -358,9 +560,23 @@ def fit_slots(ids, n) -> list:
 
 def ring(cfg):
     """The places of the circle as entries; None where nothing sits, and
-    where "Ask your bot" waits for an agent to be set up."""
+    where "Ask your bot" waits for an agent to be set up. A tile carries
+    its own places ("places", entries or None); one with nothing in it is
+    an empty place."""
     by_id = {c["id"]: c for c in catalog(cfg)}
-    return [None if (by_id.get(i) or {}).get("setup") else by_id.get(i) for i in slot_ids(cfg)]
+    tiles = {tile_id(t["name"]): t for t in tiles_for(cfg)}
+
+    def entry(i):
+        e = by_id.get(i)
+        return None if not e or e.get("setup") else e
+    out = []
+    for i in slot_ids(cfg):
+        e = entry(i)
+        if e is not None and e.get("tile"):
+            places = [None if is_tile(x) else entry(x) for x in tiles[i]["slots"]]
+            e = dict(e, places=places) if any(places) else None
+        out.append(e)
+    return out
 
 
 # The pieces of "Ask your bot"'s first arc when it is split between the two.
@@ -542,6 +758,7 @@ class GestureTracker:
         self._halves = set()       # segments split in two halves
         self._scale = 1.0          # listener units per pixel of the circle
         self._absolute = False     # only the pointer's real position counts, no mouse counts
+        self.keyed = None          # (segment,) chosen by an arrow key: no rest needed for it (pie_confirm)
 
     def start(self, n, origin=None, subs=None, halves=(), scale=1.0, absolute=False):
         """origin and the positions abs_move gets are in the listener's
@@ -554,6 +771,7 @@ class GestureTracker:
             self._scale = scale or 1.0
             self._absolute = absolute
             self.segment = None
+            self.keyed = None
             self.path = []
             # A number stands for that many pieces without rings after them.
             self._subs = {k: ([{}] * v if isinstance(v, int) else list(v)) for k, v in (subs or {}).items()}
@@ -593,6 +811,7 @@ class GestureTracker:
             if not self.active:
                 return
             self.dx = self.dy = 0.0
+            self.keyed = (segment,)
             if segment != self.segment or self.path or self.half is not None:
                 self.segment = segment
                 self.path = []
@@ -738,7 +957,15 @@ class PieOverlay(QWidget):
         self.half = None
         self.vec = (0.0, 0.0)
         self.badge = 0                   # windows double-clicked into the question
+        self.title = ""                  # a tile's circle: its name, above it
+        self.tile_progress = 0.0         # how far the rest on the tile under the pointer has come (0..1)
+        self.redo = False                # the corner of the last dictation shows (show_at)
+        self.again = False               # this is the circle of the last dictation (or a tile's opened there)
+        self.redo_progress = None        # the pointer on it: how far its rest has come (0..1); None: not on it
+        self.pending = None              # pie_confirm: the place the pointer is on, not yet counting (index or "centre")
+        self.pending_progress = 0.0      # how far its rest has come (0..1)
         self.centre = QPoint()           # where the circle sits, global
+        self.centre_name = tr("Verbatim")   # what the centre does (centre_label)
         self._catching = False
         # The chosen place lights up in GLOW_MS instead of jumping to green.
         self._lit = None
@@ -750,10 +977,19 @@ class PieOverlay(QWidget):
         self._glow_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._glow_anim.valueChanged.connect(self._on_glow)
 
-    def show_at(self, modes, pos: QPoint) -> QPoint:
+    def show_at(self, modes, pos: QPoint, title: str = "", redo: bool = False, again: bool = False) -> QPoint:
         """Shows the circle around pos, moved in as far as it must to fit
-        the screen. Returns its centre, which is then not pos."""
+        the screen. Returns its centre, which is then not pos. title: the
+        circle of a tile, named above it, with the line past which the
+        circle of before comes back. redo: with the corner of the last
+        dictation. again: the circle of the last dictation, ◀ in its centre."""
         self.modes = modes
+        self.title = title
+        self.redo = redo
+        self.again = again
+        self.redo_progress = None
+        self.pending = None
+        self.tile_progress = 0.0
         self.segment = None
         self.path = []
         self.half = None
@@ -780,6 +1016,24 @@ class PieOverlay(QWidget):
         d = math.hypot(pos.x() - self.centre.x(), pos.y() - self.centre.y())
         return (0 if centre else DEAD_ZONE) <= d <= ring_outer(self.modes, self.segment, self.path)
 
+    def on_redo(self, pos: QPoint) -> bool:
+        """Is pos (global) on the corner of the last dictation?"""
+        return (self.isVisible() and self.redo and bool(self.modes) and not self._arcs_in_corner()
+                and on_redo_spot(self.centre, pos))
+
+    def set_redo(self, progress):
+        """The pointer on the corner (progress 0..1 of its rest), or off it (None)."""
+        if progress != self.redo_progress:
+            self.redo_progress = progress
+            self.update()
+
+    def set_pending(self, place, progress=0.0):
+        """pie_confirm: the place the pointer is on fills until it counts
+        (place: its index, "centre", or None for none)."""
+        if (place, progress) != (self.pending, self.pending_progress):
+            self.pending, self.pending_progress = place, progress
+            self.update()
+
     def set_catching(self, on: bool):
         """Catch clicks (on) or let them through to the window below. The
         window stays shown; only its input region changes."""
@@ -795,11 +1049,12 @@ class PieOverlay(QWidget):
         self.set_catching(False)
         super().hideEvent(event)
 
-    def set_state(self, segment, vec, path=(), half=None):
+    def set_state(self, segment, vec, path=(), half=None, tile_progress=0.0):
         self.segment = segment
         self.path = list(path or [])
         self.half = half
         self.vec = vec
+        self.tile_progress = tile_progress
         self.update()
 
     def paintEvent(self, event):
@@ -819,6 +1074,10 @@ class PieOverlay(QWidget):
         font.setWeight(QFont.Weight.Bold)
         p.setFont(font)
         n = len(self.modes)
+        # The corner of the last dictation first: a tile's band beside the
+        # rim and the rings of arcs lie over it.
+        if self.redo and n and not self._arcs_in_corner():
+            self._paint_redo(p, c)
         # A hairline around the whole circle, so it holds on a light desktop
         # too; with no places only the centre shows, ringed the same way.
         p.setPen(QPen(QColor(theme.LINE_STRONG), 1))
@@ -834,6 +1093,16 @@ class PieOverlay(QWidget):
                 # Qt angles: 0 at 3 o'clock, counter-clockwise, 1/16 degree.
                 start = 90 - i * step + step / 2
                 p.drawPie(rect, int(start * 16), int(-step * 16))
+                if i == self.pending and i != self.segment and self.pending_progress > 0:
+                    # Filling from the centre out while the pointer rests on it.
+                    r = DEAD_ZONE + (RING - DEAD_ZONE) * min(1.0, self.pending_progress)
+                    reach = QPainterPath()
+                    reach.addEllipse(c, r, r)
+                    p.save()
+                    p.setClipPath(reach)
+                    p.setBrush(blend(idle, active, 0.85))
+                    p.drawPie(rect, int(start * 16), int(-step * 16))
+                    p.restore()
                 mid = math.radians(i * step)
                 lx = c.x() + math.sin(mid) * LABEL_RADIUS
                 ly = c.y() - math.cos(mid) * LABEL_RADIUS
@@ -845,6 +1114,8 @@ class PieOverlay(QWidget):
                 if m.get("camera"):
                     draw_camera(p, QPointF(lx, ly + 30), ink if i == self.segment else white,
                                 crossed=m["camera"] == "off")
+                if m.get("places"):
+                    self._paint_tile(p, c, i, step, m, i == self.segment, font)
                 p.setFont(font)
         # The rings of arcs of the chosen place, if it has some ("Ask your
         # bot"): the first one, and after each chosen piece its own.
@@ -878,19 +1149,40 @@ class PieOverlay(QWidget):
                     p.setPen(ink if j == picked else white)
                     p.drawText(QRectF(lx - 50, ly - 14, 100, 28), Qt.AlignmentFlag.AlignCenter, ch.get("name", ""))
             p.setFont(font)
-        # Centre: no movement, typed as spoken (no model).
+        if self.title:
+            self._paint_title(p, c, font)
+        # Centre: no movement, typed as spoken (no model) or as written text (centre_writes).
         p.setBrush(active if self.segment is None else QColor(theme.SURFACE_HIGH))
         p.setPen(QPen(QColor(theme.INK), 6))           # the centre stands apart, as on the site
         p.drawEllipse(c, DEAD_ZONE, DEAD_ZONE)
+        if self.pending == "centre" and self.segment is not None and self.pending_progress > 0:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(blend(QColor(theme.SURFACE_HIGH), active, 0.85))
+            r = (DEAD_ZONE - 3) * min(1.0, self.pending_progress)
+            p.drawEllipse(c, r, r)
         p.setPen(ink if self.segment is None else white)
-        p.drawText(QRectF(c.x() - DEAD_ZONE, c.y() - DEAD_ZONE, 2 * DEAD_ZONE, 2 * DEAD_ZONE),
-                   Qt.AlignmentFlag.AlignCenter, tr("Verbatim"))
+        if self.again:
+            # The circle of the last dictation: its ◀ in the centre, above the word.
+            mark = ink if self.segment is None else white
+            s = QPointF(c.x(), c.y() - 16)
+            p.save()
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(mark)
+            p.drawPolygon(QPolygonF([QPointF(s.x() - 9, s.y()), QPointF(s.x() + 7, s.y() - 9),
+                                     QPointF(s.x() + 7, s.y() + 9)]))
+            p.restore()
+            draw_label(p, QRectF(c.x() - DEAD_ZONE + 12, c.y() + 2, 2 * DEAD_ZONE - 24, 24 if self.badge > 0 else 40),
+                       self.centre_name)
+        else:
+            # Two words ("Geschriebener Text") go on two lines; above the count when there is one.
+            draw_label(p, QRectF(c.x() - DEAD_ZONE + 4, c.y() - DEAD_ZONE, 2 * DEAD_ZONE - 8,
+                                 DEAD_ZONE + 8 if self.badge > 0 else 2 * DEAD_ZONE), self.centre_name)
         if self.badge > 0:
             small = QFont(font)
             small.setPointSize(9)
             small.setBold(False)
             p.setFont(small)
-            p.drawText(QRectF(c.x() - DEAD_ZONE, c.y() + 10, 2 * DEAD_ZONE, 22),
+            p.drawText(QRectF(c.x() - DEAD_ZONE, c.y() + (26 if self.again else 10), 2 * DEAD_ZONE, 22),
                        Qt.AlignmentFlag.AlignCenter, windows_text(self.badge))
             p.setFont(font)
         # Pointer dot, clamped to the ring so it stays visible.
@@ -903,6 +1195,112 @@ class PieOverlay(QWidget):
             p.drawEllipse(QPointF(c.x() + dx * s, c.y() + dy * s), 6, 6)
         p.end()
 
+
+    def _paint_tile(self, p, c, i, step, m, chosen, font):
+        """A tile: a band just outside the rim that fills while the pointer
+        rests on it, and under its name how many entries it opens."""
+        import theme
+        r_in, r_out = REDO_EDGE, REDO_INNER              # right on the rim, in the seam before the corner
+        a0, span = i * step - step / 2 + 2, step - 4             # clockwise from 12 o'clock
+        outer = QRectF(c.x() - r_out, c.y() - r_out, 2 * r_out, 2 * r_out)
+        inner = QRectF(c.x() - r_in, c.y() - r_in, 2 * r_in, 2 * r_in)
+
+        def band(start, length, colour):
+            shape = QPainterPath()
+            shape.arcMoveTo(outer, 90 - start)
+            shape.arcTo(outer, 90 - start, -length)
+            shape.arcTo(inner, 90 - start - length, length)
+            shape.closeSubpath()
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(colour)
+            p.drawPath(shape)
+        band(a0, span, QColor(theme.LINE_CONTROL))
+        if chosen and self.tile_progress > 0:
+            band(a0, span * min(1.0, self.tile_progress), QColor(theme.SIGNAL))
+        small = QFont(font)
+        small.setPixelSize(theme.TYPE["caption"])
+        small.setWeight(QFont.Weight.Normal)
+        p.setFont(small)
+        mid = math.radians(i * step)
+        lx, ly = c.x() + math.sin(mid) * LABEL_RADIUS, c.y() - math.cos(mid) * LABEL_RADIUS
+        p.setPen(QColor(theme.INK) if chosen else QColor(theme.TEXT_FAINT))
+        n = sum(1 for x in m["places"] if x)
+        p.drawText(QRectF(lx - 50, ly + 20, 100, 18), Qt.AlignmentFlag.AlignCenter, f"{n} ›")
+
+    def _paint_redo(self, p, c):
+        """The corner of the last dictation: bottom right in the square
+        around the circle, one seam away from it, its stroke inside the
+        square. It fills from the circle into the corner while the pointer
+        rests on it."""
+        import theme
+        o = REDO_EDGE - SEAM / 2                     # its path: so the stroke ends on the square
+        inner = REDO_INNER + SEAM / 2                # its arc's path: so the stroke starts one seam out
+        tip = math.sqrt(inner * inner - o * o)       # where the arc meets the square's sides
+        a0 = math.degrees(math.atan2(tip, o))
+        shape = QPainterPath()
+        shape.moveTo(c.x() + o, c.y() + tip)
+        shape.lineTo(c.x() + o, c.y() + o)
+        shape.lineTo(c.x() + tip, c.y() + o)
+        # Qt angles: 0 at 3 o'clock, counter-clockwise.
+        shape.arcTo(QRectF(c.x() - inner, c.y() - inner, 2 * inner, 2 * inner), -(90 - a0), 90 - 2 * a0)
+        shape.closeSubpath()
+        hot = self.redo_progress is not None
+        pen = QPen(QColor(theme.INK), SEAM)
+        pen.setJoinStyle(Qt.PenJoinStyle.MiterJoin)
+        p.setPen(pen)
+        p.setBrush(QColor(theme.SURFACE_HIGH) if hot else QColor(theme.SURFACE))
+        p.drawPath(shape)
+        if hot and self.redo_progress > 0:
+            reach = inner + (o * math.sqrt(2) - inner) * min(1.0, self.redo_progress)
+            grow = QPainterPath()
+            grow.addEllipse(c, reach, reach)
+            p.save()
+            p.setClipPath(shape.intersected(grow))
+            p.fillRect(QRectF(c.x(), c.y(), REDO_EDGE, REDO_EDGE), blend(QColor(theme.SURFACE), QColor(theme.SIGNAL), 0.85))
+            p.restore()
+            p.setPen(pen)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPath(shape)
+        # ◀ halfway between the arc and the corner: back to the last dictation.
+        s = QPointF(redo_spot(QPoint(0, 0))) + c
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(theme.INK) if hot and self.redo_progress >= 0.6 else QColor(theme.TEXT))
+        p.drawPolygon(QPolygonF([QPointF(s.x() - 9, s.y()), QPointF(s.x() + 7, s.y() - 9), QPointF(s.x() + 7, s.y() + 9)]))
+
+    def _arcs_in_corner(self) -> bool:
+        """Does the place chosen show rings of arcs ("Ask your bot") towards
+        the bottom right? Then they have that room, and the corner of the
+        last dictation steps back."""
+        n = len(self.modes)
+        if not n or self.segment is None or self.segment >= n:
+            return False
+        if not pieces_along(self.modes[self.segment].get("children"), self.path):
+            return False
+        mid, span = self.segment * 360.0 / n, arc_span(n)          # clockwise from 12 o'clock
+        return mid + span / 2 > 90 and mid - span / 2 < 180
+
+    def _paint_title(self, p, c, font):
+        """A tile's circle: the line past which the circle of before comes
+        back, and above it the way here ("Circle › Mail")."""
+        import theme
+        line = QColor(theme.TEXT)
+        line.setAlpha(110)
+        pen = QPen(line, 1, Qt.PenStyle.DashLine)
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawEllipse(c, RING + TILE_LEAVE, RING + TILE_LEAVE)
+        text = f"{tr('Circle')} › {self.title}"
+        small = QFont(font)
+        small.setPixelSize(theme.TYPE["body"])
+        p.setFont(small)
+        w = QFontMetrics(small).horizontalAdvance(text) + 24
+        box = QRectF(c.x() - w / 2, c.y() - RING - TILE_LEAVE - 34, w, 26)
+        p.setPen(QPen(QColor(theme.LINE_STRONG), 1))
+        p.setBrush(QColor(theme.SURFACE))
+        p.drawRoundedRect(box, 13, 13)
+        p.setPen(QColor(theme.TEXT))
+        p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+        p.setFont(font)
 
     def _on_glow(self, value):
         self._glow = float(value)
@@ -975,6 +1373,7 @@ class PillOverlay(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.label = ""
         self.windows = 0
+        self.sign = None                 # "paused" / "on": the short sign of a pause (show_sign)
         self.anchor = QPoint()           # the click the pill sits beside
         self._pulse = 1.0
         self._pulse_anim = QVariantAnimation(self)
@@ -999,10 +1398,21 @@ class PillOverlay(QWidget):
 
     def show_at(self, label, windows, anchor: QPoint):
         """Show the pill beside anchor (the click), inside the screen."""
+        self.sign = None
         self.anchor = QPoint(anchor)
         self.set_text(label, windows)
         if self._pulse_anim.state() != QVariantAnimation.State.Running:
             self._pulse_anim.start()
+        self.show()
+        self.raise_()
+
+    def show_sign(self, label, anchor: QPoint, sign):
+        """The pill as a short sign beside the pointer: red with two bars
+        when Brepper pauses ("paused"), green when it goes on ("on")."""
+        self._pulse_anim.stop()
+        self.sign = sign
+        self.anchor = QPoint(anchor)
+        self.set_text(label, 0)
         self.show()
         self.raise_()
 
@@ -1033,6 +1443,25 @@ class PillOverlay(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        if self.sign is not None:
+            paused = self.sign == "paused"
+            ink = QColor("#ffffff") if paused else QColor(theme.INK)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(theme.ERROR if paused else theme.SIGNAL))
+            p.drawRoundedRect(box, box.height() / 2, box.height() / 2)
+            p.setBrush(ink)
+            cx, cy = PILL_H / 2, self.height() / 2
+            if paused:
+                p.drawRoundedRect(QRectF(cx - 5, cy - 6, 3.5, 12), 1, 1)
+                p.drawRoundedRect(QRectF(cx + 1.5, cy - 6, 3.5, 12), 1, 1)
+            else:
+                p.drawPolygon(QPolygonF([QPointF(cx - 4, cy - 6), QPointF(cx + 6, cy), QPointF(cx - 4, cy + 6)]))
+            p.setPen(ink)
+            p.setFont(self._font())
+            p.drawText(QRectF(PILL_H - 4, 0, self.width() - PILL_H, self.height()),
+                       Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.text())
+            p.end()
+            return
         p.setPen(QPen(QColor(theme.LINE_STRONG), 1))
         p.setBrush(QColor(theme.SURFACE))
         p.drawRoundedRect(box, box.height() / 2, box.height() / 2)
@@ -1048,20 +1477,246 @@ class PillOverlay(QWidget):
         p.end()
 
 
+# The text heard so far, in place of the circle while the pointer rests
+# (gui.MainWindow._live_card_step): a square as large as the circle, the
+# whole text in it, the newest words at the bottom.
+CARD_SIDE = 2 * RING
+CARD_STILL_S = 1.5     # the pointer rests this long: the circle gives way to the card
+CARD_MOVE_PX = 12      # resting: the pointer stays within this
+CARD_LEAVE_PX = 24     # the circle is back once the pointer is this far outside the card ...
+CARD_LEAVE_S = 0.3     # ... for this long: a slip over the edge keeps the card
+CARD_FADE_MS = 450     # new words fade in
+
+
+class LiveCard(QWidget):
+    """The text of the running dictation, where the circle was. Never takes
+    the focus; the pointer moves over it freely (it covers no word for long)
+    and the wheel scrolls it. Its head names the place the dictation goes to
+    when the hotkey is let go, and the time."""
+
+    PAD = 18
+    HEAD_H = 28
+
+    def __init__(self):
+        flags = (Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
+                 | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowDoesNotAcceptFocus)
+        if core.IS_LINUX:
+            flags |= Qt.WindowType.X11BypassWindowManagerHint
+        super().__init__(None, flags)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.resize(CARD_SIDE, CARD_SIDE)
+        self.text = ""
+        self.place = ""          # the place the dictation goes to; "" = the centre
+        self.centre_name = tr("Verbatim")   # what the centre does (centre_label)
+        self.elapsed = ""
+        self.scroll = 0.0        # pixels scrolled up from the end; 0 follows the newest words
+        self._fresh = len(self.text)   # where the words still fading in begin
+        self._shown_h = 0.0      # height of the text last drawn
+        self._fade = QVariantAnimation(self)
+        self._fade.setStartValue(0.0)
+        self._fade.setEndValue(1.0)
+        self._fade.setDuration(CARD_FADE_MS)
+        self._fade.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._fade.valueChanged.connect(lambda _v: self.update())
+        self._fade_from_h = 0.0  # the text's height before the new words came
+
+    def show_at(self, centre: QPoint):
+        """Show the card centred where the circle is, inside the screen."""
+        screen = QGuiApplication.screenAt(centre) or QGuiApplication.primaryScreen()
+        g = screen.availableGeometry()
+        x = min(max(centre.x() - CARD_SIDE // 2, g.left()), g.right() - CARD_SIDE)
+        y = min(max(centre.y() - CARD_SIDE // 2, g.top()), g.bottom() - CARD_SIDE)
+        self.move(x, y)
+        self.scroll = 0.0
+        self._fresh = len(self.text)
+        self.show()
+        self.raise_()
+
+    def holds(self, p: QPoint, margin: int = 0) -> bool:
+        """p (screen) is on the card or within margin of it."""
+        return self.isVisible() and self.geometry().adjusted(-margin, -margin, margin, margin).contains(p)
+
+    def set_content(self, text=None, place=None, elapsed=None):
+        changed = False
+        if text is not None and text != self.text:
+            if self.isVisible() and text.startswith(self.text) and self.text:
+                # More words: they fade in, the lines above move up to make room.
+                self._fresh = len(self.text)
+                self._fade_from_h = self._shown_h
+                self._fade.stop()
+                self._fade.start()
+            else:
+                self._fresh = len(text)
+            grew = self._doc(text).size().height() - self._doc(self.text).size().height()
+            if self.scroll > 0:
+                self.scroll += max(0.0, grew)   # read further up: those lines stay where they are
+            self.text = text
+            changed = True
+        for name, value in (("place", place), ("elapsed", elapsed)):
+            if value is not None and value != getattr(self, name):
+                setattr(self, name, value)
+                changed = True
+        if changed:
+            self.update()
+
+    def wheelEvent(self, event):
+        self.scroll = max(0.0, min(self.scroll + event.angleDelta().y() / 120 * 48, self._overflow()))
+        self.update()
+        event.accept()
+
+    def _area(self) -> QRectF:
+        pad, w = self.PAD, self.width() - 2 * self.PAD
+        top = pad + self.HEAD_H + 10
+        foot_top = self.height() - pad - self._foot_h()
+        return QRectF(pad, top, w, foot_top - 10 - top)
+
+    def _foot_h(self):
+        f = QFont()
+        f.setPixelSize(_type("caption"))
+        return QFontMetrics(f).height() + 4
+
+    def _doc(self, text, fresh_alpha=1.0, fresh_from=None):
+        """The text laid out to the card's width; the words from fresh_from
+        on drawn at fresh_alpha (fading in)."""
+        from PyQt6.QtGui import QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument
+        import theme
+        doc = QTextDocument()
+        font = QFont()
+        font.setPixelSize(_type("lead"))
+        doc.setDefaultFont(font)
+        doc.setDocumentMargin(0)
+        doc.setTextWidth(self._area().width())
+        doc.setPlainText(text)
+        cur = QTextCursor(doc)
+        cur.select(QTextCursor.SelectionType.Document)
+        block = QTextBlockFormat()
+        block.setLineHeight(130.0, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
+        cur.mergeBlockFormat(block)
+        ink = QTextCharFormat()
+        ink.setForeground(QColor(theme.TEXT))
+        cur.mergeCharFormat(ink)
+        if fresh_from is not None and fresh_from < len(text) and fresh_alpha < 1.0:
+            c = QColor(theme.TEXT)
+            c.setAlphaF(max(0.0, fresh_alpha))
+            cur.setPosition(fresh_from)
+            cur.setPosition(len(text), QTextCursor.MoveMode.KeepAnchor)
+            faded = QTextCharFormat()
+            faded.setForeground(c)
+            cur.mergeCharFormat(faded)
+        return doc
+
+    def _overflow(self) -> float:
+        return max(0.0, self._doc(self.text).size().height() - self._area().height())
+
+    def paintEvent(self, event):
+        import theme
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        ground = QColor(theme.SURFACE)
+        ground.setAlpha(245)
+        p.setPen(QPen(QColor(theme.LINE_STRONG), 1))
+        p.setBrush(ground)
+        p.drawRoundedRect(box, 18, 18)
+        pad, w = self.PAD, self.width() - 2 * self.PAD
+        head = QFont(theme.heading_family() or QFont().family())
+        head.setPixelSize(_type("body"))
+        head.setWeight(QFont.Weight.Bold)
+        small = QFont()
+        small.setPixelSize(_type("caption"))
+        # Head: the red dot (it records), the place as a chip, the time.
+        cy = pad + self.HEAD_H / 2
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(theme.ERROR))
+        p.drawEllipse(QPointF(pad + 5, cy), 5, 5)
+        p.setFont(head)
+        label = self.place or self.centre_name
+        chip_w = QFontMetrics(head).horizontalAdvance(label) + 22
+        chip = QRectF(pad + 18, cy - 12, min(chip_w, w - 80), 24)
+        p.setBrush(QColor(theme.SIGNAL if self.place else theme.SURFACE_HIGH))
+        p.drawRoundedRect(chip, 12, 12)
+        p.setPen(QColor(theme.INK if self.place else theme.TEXT))
+        p.drawText(chip, Qt.AlignmentFlag.AlignCenter, label)
+        p.setFont(small)
+        p.setPen(QColor(theme.TEXT_FAINT))
+        p.drawText(QRectF(pad, cy - 12, w, 24), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                   self.elapsed)
+        # Foot: how to get the circle back, scroll, or throw it all away.
+        foot = QRectF(pad, self.height() - pad - self._foot_h(), w, self._foot_h())
+        p.drawText(foot, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                   tr("Out: the circle · Wheel: scroll · Esc: discard"))
+        # The text: all of it, its end in view unless scrolled up. New words
+        # fade in while the lines above glide up to make room.
+        area = self._area()
+        t = float(self._fade.currentValue()) if self._fade.state() == QVariantAnimation.State.Running else 1.0
+        doc = self._doc(self.text, t, self._fresh)
+        need = doc.size().height()
+        self._shown_h = need
+        self.scroll = min(self.scroll, max(0.0, need - area.height()))
+        rise = 0.0
+        if t < 1.0 and self.scroll == 0:
+            rise = (need - max(self._fade_from_h, area.height())) * (1.0 - t) if need > area.height() else 0.0
+        top = area.top() - max(0.0, need - area.height()) + self.scroll + max(0.0, rise)
+        p.save()
+        p.setClipRect(area)
+        p.translate(area.left(), top)
+        doc.drawContents(p)
+        p.restore()
+        solid, clear = QColor(theme.SURFACE), QColor(theme.SURFACE)
+        clear.setAlpha(0)
+        if top < area.top() - 1:                      # more above
+            fade = QLinearGradient(0, area.top(), 0, area.top() + 28)
+            fade.setColorAt(0, solid)
+            fade.setColorAt(1, clear)
+            p.fillRect(QRectF(area.left(), area.top(), w, 28), fade)
+        if self.scroll > 0:                           # more below
+            fade = QLinearGradient(0, area.bottom() - 28, 0, area.bottom())
+            fade.setColorAt(0, clear)
+            fade.setColorAt(1, solid)
+            p.fillRect(QRectF(area.left(), area.bottom() - 28, w, 28), fade)
+        if need > area.height():                      # where in the text the view is
+            bar_h = max(24.0, area.height() * area.height() / need)
+            span = area.height() - bar_h
+            y = area.top() + span * (1.0 - self.scroll / max(1.0, need - area.height()))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(theme.LINE_STRONG))
+            p.drawRoundedRect(QRectF(self.width() - pad / 2 - 2, y, 3, bar_h), 1.5, 1.5)
+        p.end()
+
+
+def _type(name):
+    import theme
+    return theme.TYPE[name]
+
+
 class RingEditor(QWidget):
     """The circle as the pie menu shows it, and below it everything that can
     sit on it. Drag an entry onto a place; from one place to another the two
-    swap; off the circle the place becomes empty."""
+    swap; off the circle the place becomes empty. A click on a tile shows
+    its circle instead (open_tile), filled the same way; show_tile(None)
+    goes back."""
 
     R, DEAD, CHIP_H, GAP = 128, 42, 30, 8
+    # Wide enough, the circle stands on the left and the entries on the right,
+    # in groups: each under the square button that adds to it, the built-in
+    # ones last. Narrow, the entries come below the circle.
+    GROUPS = ("own", "tile", "skill", "webhook", "builtin")
+    COL_GAP, PALETTE_MIN = 48, 380
     changed = pyqtSignal()       # the places changed (a drop, a reset, other modes)
     picked = pyqtSignal(str)     # an entry clicked (not dragged): its id, to show what it does
+    view_changed = pyqtSignal()  # a tile's circle shown, or the circle again
 
     def __init__(self, cfg, parent=None):
         super().__init__(parent)
         self.cfg = cfg
         self.modes = modes_for(cfg)
-        self.slots = slot_ids(cfg, self.modes)
+        self.tiles = [dict(t, slots=list(t["slots"])) for t in tiles_for(cfg)]
+        self.open_tile = None       # the name of the tile whose circle is shown
+        self.centre_name = centre_label(cfg)   # Settings > Circle > Centre, as chosen there
+        self._slots = slot_ids(cfg, self.modes)
         self.R = self._radius()
         self.touched = isinstance(cfg.get("pie_slots"), list) and any(cfg.get("pie_slots"))
         self.drag = None            # (id, place it came from or -1)
@@ -1069,31 +1724,137 @@ class RingEditor(QWidget):
         self.press_at = QPointF()
         self.selected = ""          # the entry whose details show below the circle
         self.chips = []             # (QRectF, entry)
+        self._heads = {}            # group -> the button that adds to it (set_group_heads)
+        self._hints = {}            # group -> a few words after its button
+        self._under = None          # under the circle: how it works, Reset (set_under_ring)
+        self._ring_c = QPointF(self.R + 8, self.R + 8)
+        self._hint_at = []          # (QPointF, text) painted after the buttons
+        self._none_at = None        # where "nothing matches" is painted
+        self.search = QLineEdit(self)
+        self.search.setPlaceholderText(tr("Search entries …"))
+        self.search.setClearButtonEnabled(True)
+        try:
+            import theme
+            self.search.addAction(theme.icon("search"), QLineEdit.ActionPosition.LeadingPosition)
+        except Exception:  # noqa: BLE001
+            pass
+        self.search.textChanged.connect(lambda _: (self._layout(), self.update()))
+        self._builtin_label = QLabel(tr("Built in").upper(), self)
+        self._builtin_label.setStyleSheet("letter-spacing: 1px; font-size: 12px; color: #8A91A3;")
         self.setMouseTracking(True)
         self.setMinimumWidth(420)
         self._layout()
 
     # -- data -----------------------------------------------------------------
+    def _tile(self, name=None):
+        name = self.open_tile if name is None else name
+        return next((t for t in self.tiles if t["name"] == name), None) if name else None
+
+    @property
+    def slots(self):
+        """The places shown: the open tile's, else the circle's."""
+        tile = self._tile()
+        return tile["slots"] if tile else self._slots
+
+    @slots.setter
+    def slots(self, ids):
+        tile = self._tile()
+        if tile:
+            tile["slots"] = list(ids)
+        else:
+            self._slots = list(ids)
+
+    def placed(self, entry_id) -> bool:
+        """Does the entry sit on the circle or in a tile?"""
+        return entry_id in self._slots or any(entry_id in t["slots"] for t in self.tiles)
+
+    def show_tile(self, name):
+        """Show a tile's circle (name), or the circle again (None)."""
+        self.open_tile = name if self._tile(name) else None
+        self.R = self._radius()
+        self._layout()
+        self.update()
+        self.view_changed.emit()
+
+    def add_tile(self, name) -> str:
+        """A new, empty tile, on the first empty place of the circle if there is one."""
+        self.tiles.append({"name": name, "count": 6, "slots": [""] * 6})
+        entry_id = tile_id(name)
+        if "" in self._slots:
+            self._slots[self._slots.index("")] = entry_id
+        self.touched = True
+        self._layout()
+        self.update()
+        self.changed.emit()
+        return entry_id
+
+    def remove_tile(self, name):
+        """The tile goes, and its place on the circle is empty; what was in it stays in the list."""
+        self.tiles = [t for t in self.tiles if t["name"] != name]
+        self._slots = ["" if x == tile_id(name) else x for x in self._slots]
+        self.touched = True
+        if self.open_tile == name:
+            self.show_tile(None)
+        self._layout()
+        self.update()
+        self.changed.emit()
+
+    def rename_tile(self, old, new):
+        tile = self._tile(old)
+        if tile is None:
+            return
+        tile["name"] = new
+        self._slots = [tile_id(new) if x == tile_id(old) else x for x in self._slots]
+        if self.open_tile == old:
+            self.open_tile = new
+        if self.selected == tile_id(old):
+            self.selected = tile_id(new)
+        self._layout()
+        self.update()
+        self.view_changed.emit()
+
+    def tiles_out(self) -> list:
+        """What to save as pie_tiles."""
+        return [{"name": t["name"], "count": t["count"], "slots": list(t["slots"])} for t in self.tiles]
+
+    def shown_count(self) -> int:
+        """Places of what is shown: the open tile, else the circle."""
+        tile = self._tile()
+        return tile["count"] if tile else place_count(self.cfg)
+
     def set_modes(self, modes):
         """The mode list was edited: an untouched circle follows it."""
         self.modes = [m for m in modes if (m.get("name") or "").strip()]
         if not self.touched:
-            self.slots = default_slots(self.cfg, self.modes)
+            self._slots = default_slots(self.cfg, self.modes)
         self._normalise()
         self._layout()
         self.update()
         self.changed.emit()
 
     def _radius(self):
-        return {4: 128, 6: 146, 8: 164}.get(place_count(self.cfg), 128)
+        return {4: 128, 6: 146, 8: 164}.get(self.shown_count(), 128)
 
     def rename(self, old_id, new_id):
-        """A mode got a new name (new_id) or was removed ("")."""
-        if old_id in self.slots:
-            self.slots = [new_id if x == old_id else x for x in self.slots]
+        """A mode got a new name (new_id) or was removed (""): on the circle and in every tile."""
+        if old_id in self._slots:
+            self._slots = [new_id if x == old_id else x for x in self._slots]
             self.touched = True
+        for tile in self.tiles:
+            tile["slots"] = [new_id if x == old_id else x for x in tile["slots"]]
         if self.selected == old_id:
             self.selected = new_id
+
+    def swap_centre(self, writes: bool):
+        """The centre turned to written text: "Written text" on the circle
+        gives its place to "Verbatim", so as spoken stays one move away;
+        turned back, the other way round. Only when the other one is on no
+        place yet."""
+        old, new = (CLEAN_ID, VERBATIM_ID) if writes else (VERBATIM_ID, CLEAN_ID)
+        if old in self._slots and not self.placed(new):
+            self.rename(old, new)
+            self.update()
+            self.changed.emit()
 
     def place(self, entry_id):
         """A new entry goes onto the first empty place, if there is one."""
@@ -1104,14 +1865,24 @@ class RingEditor(QWidget):
             self.changed.emit()
 
     def set_count(self, n):
-        """4, 6 or 8 places. A circle arranged by hand keeps what it can."""
+        """4, 6 or 8 places, of the open tile or of the circle. A circle
+        arranged by hand keeps what it can."""
+        tile = self._tile()
+        if tile:
+            tile["count"] = n
+            tile["slots"] = fit_slots(tile["slots"], n)
+            self.R = self._radius()
+            self._layout()
+            self.update()
+            self.changed.emit()
+            return
         self.cfg = dict(self.cfg, pie_count=n)
         self.R = self._radius()
         self._layout()
         if self.touched:
-            self.slots = fit_slots(self.slots, place_count(self.cfg))
+            self._slots = fit_slots(self._slots, place_count(self.cfg))
         else:
-            self.slots = default_slots(self.cfg, self.modes)
+            self._slots = default_slots(self.cfg, self.modes)
         self._normalise()
         self.update()
         self.changed.emit()
@@ -1122,59 +1893,127 @@ class RingEditor(QWidget):
     def _normalise(self):
         """ "Ask without picture" sits next to "Ask your bot" when it has two
         places, and nowhere when it has one."""
+        s = self._slots
         if not two_ask_places(self.cfg):
-            self.slots = ["" if x == ASK_NOPIC_ID else x for x in self.slots]
-        elif ASK_ID in self.slots and ASK_NOPIC_ID not in self.slots:
-            n = len(self.slots)
-            beside = (self.slots.index(ASK_ID) - 1) % n
-            if not self.slots[beside]:
-                self.slots[beside] = ASK_NOPIC_ID
-            elif "" in self.slots:
-                self.slots[self.slots.index("")] = ASK_NOPIC_ID
+            self._slots = ["" if x == ASK_NOPIC_ID else x for x in s]
+        elif ASK_ID in s and ASK_NOPIC_ID not in s:
+            beside = (s.index(ASK_ID) - 1) % len(s)
+            if not s[beside]:
+                s[beside] = ASK_NOPIC_ID
+            elif "" in s:
+                s[s.index("")] = ASK_NOPIC_ID
 
     def waiting_ask(self) -> bool:
         """ "Ask your bot" sits on the circle, but no agent is set up yet."""
-        return ASK_ID in self.slots and bool(ask_entry(self.cfg).get("setup"))
+        return self.placed(ASK_ID) and bool(ask_entry(self.cfg).get("setup"))
 
     def slot_ids(self):
         """What to save: None while the user never changed the circle."""
-        return list(self.slots) if self.touched else None
+        return list(self._slots) if self.touched else None
 
     def reset(self):
+        """The circle as it comes; the tiles stay, off the circle."""
         self.touched = False
-        self.slots = default_slots(self.cfg, self.modes)
+        self._slots = default_slots(self.cfg, self.modes)
         self._normalise()
+        if self.open_tile:
+            self.show_tile(None)
+        self._layout()
         self.update()
         self.changed.emit()
 
     def _entries(self):
-        return catalog(self.cfg, self.modes)
+        """What can be put on the places shown; a tile never into a tile."""
+        entries = catalog(dict(self.cfg, pie_tiles=self.tiles), self.modes)
+        return [e for e in entries if not e.get("tile")] if self.open_tile else entries
+
+    @staticmethod
+    def _chip_text(e):
+        return f"{e['name']} ›" if e.get("tile") else e["name"]
+
+    @staticmethod
+    def group_of(e) -> str:
+        """Which group an entry is listed in: own entries (the modes, also
+        the ones Brepper brings), tiles, skills, webhooks, built in."""
+        if e.get("tile"):
+            return "tile"
+        if e.get("skill"):
+            return "skill"
+        if e.get("target") == "webhook":
+            return "webhook"
+        return "own" if e["id"].startswith("mode:") else "builtin"
+
+    def set_group_heads(self, heads, hints=None):
+        """The buttons that add to a group ({group: button}), shown on top of
+        it, and a few words after them ({group: text})."""
+        self._heads = dict(heads)
+        self._hints = dict(hints or {})
+        for b in self._heads.values():
+            b.setParent(self)
+            b.show()
+        self._layout()
+
+    def set_under_ring(self, widget):
+        """What stands under the circle (how it works, Reset)."""
+        self._under = widget
+        widget.setParent(self)
+        widget.show()
+        self._layout()
 
     # -- geometry ---------------------------------------------------------------
     def _centre(self):
-        return QPointF(self.width() / 2, self.R + 8)
+        return self._ring_c
+
+    def _two_columns(self) -> bool:
+        return self.width() >= 2 * self.R + 16 + self.COL_GAP + self.PALETTE_MIN
 
     def _layout(self):
+        W = max(self.width(), 420)
+        ring_w = 2 * self.R + 16
+        two = self._two_columns()
+        self._ring_c = QPointF(self.R + 2 if two else W / 2, self.R + 8)     # on the left: flush with the text
+        y_ring = 2 * self.R + 16
+        if self._under is not None:
+            uw = ring_w + 24 if two else W
+            uh = self._under.heightForWidth(uw) if self._under.hasHeightForWidth() else -1
+            uh = uh if uh > 0 else self._under.sizeHint().height()
+            self._under.setGeometry(0, y_ring + 18, uw, uh)
+            y_ring += 18 + uh
+        px, pw = (ring_w + self.COL_GAP, W - ring_w - self.COL_GAP) if two else (0, W)
+        y = 0 if two else y_ring + 26
+        self.search.setGeometry(px, y, pw, max(self.search.sizeHint().height(), 36))
+        y += self.search.height() + 22
         fm = self.fontMetrics()
-        rows, row, width = [], [], 0
-        for e in self._entries():
-            w = fm.horizontalAdvance(e["name"]) + 26
-            if row and width + w + self.GAP > max(self.width(), 420) - 8:
-                rows.append((row, width))
-                row, width = [], 0
-            row.append((e, w))
-            width += w + (self.GAP if len(row) > 1 else 0)
-        if row:
-            rows.append((row, width))
-        self.chips = []
-        y = 2 * self.R + 28
-        for row, width in rows:
-            x = (self.width() - width) / 2
-            for e, w in row:
+        wanted = self.search.text().strip().casefold()
+        entries = [e for e in self._entries() if not wanted or wanted in e["name"].casefold()]
+        self.chips, self._hint_at, self._none_at = [], [], None
+        for group in self.GROUPS:
+            mine = [e for e in entries if self.group_of(e) == group]
+            head = self._builtin_label if group == "builtin" else self._heads.get(group)
+            # A tile holds no tile; while searching, a group without a match goes.
+            hide = (group == "tile" and self.open_tile) or ((wanted or group == "builtin") and not mine)
+            if head is not None:
+                head.setVisible(not hide)
+            if hide or (head is None and not mine):
+                continue
+            if head is not None:
+                head.adjustSize()
+                head.move(int(px), int(y))
+                if self._hints.get(group):
+                    self._hint_at.append((QPointF(px + head.width() + 12, y + head.height() / 2), self._hints[group]))
+                y += head.height() + 10
+            x = px
+            for e in mine:
+                w = fm.horizontalAdvance(self._chip_text(e)) + 28
+                if x > px and x + w > px + pw:
+                    x, y = px, y + self.CHIP_H + self.GAP
                 self.chips.append((QRectF(x, y, w, self.CHIP_H), e))
                 x += w + self.GAP
-            y += self.CHIP_H + self.GAP
-        self.setFixedHeight(int(y + 4))
+            y += (self.CHIP_H if mine else -10) + 24
+        if wanted and not entries:
+            self._none_at = QPointF(px, y + 4)
+            y += 30
+        self.setFixedHeight(int(max(y, y_ring if two else 0) + 4))
 
     def resizeEvent(self, event):
         self._layout()
@@ -1209,8 +2048,10 @@ class RingEditor(QWidget):
         self.drag = None
         p = event.position()
         if (p - self.press_at).manhattanLength() < 6:
-            # A click, not a drag: show what the entry does.
+            # A click, not a drag: show what the entry does; a tile shows its circle too.
             self.selected = item
+            if is_tile(item) and not self.open_tile:
+                self.show_tile(item[len(TILE_PREFIX):])
             self.update()
             self.picked.emit(item)
             return
@@ -1252,7 +2093,7 @@ class RingEditor(QWidget):
             p.drawPie(rect, int((90 - i * step + step / 2) * 16), int(-step * 16))
             entry = by_id.get(item_id)
             moving = self.drag is not None and self.drag[1] == i
-            label = "" if moving else (entry["name"] if entry else tr("empty"))
+            label = "" if moving else (self._chip_text(entry) if entry else tr("empty"))
             mid = math.radians(i * step)
             r = (self.DEAD + self.R) / 2
             lx, ly = c.x() + math.sin(mid) * r, c.y() - math.cos(mid) * r
@@ -1265,9 +2106,19 @@ class RingEditor(QWidget):
         p.setPen(QPen(QColor(theme.INK), 6))
         p.drawEllipse(c, self.DEAD, self.DEAD)
         p.setPen(white)
-        p.drawText(QRectF(c.x() - self.DEAD, c.y() - self.DEAD, 2 * self.DEAD, 2 * self.DEAD),
-                   Qt.AlignmentFlag.AlignCenter, tr("Verbatim"))
+        draw_label(p, QRectF(c.x() - self.DEAD + 3, c.y() - self.DEAD, 2 * self.DEAD - 6, 2 * self.DEAD),
+                   self.centre_name)
         chip_font = QFont(self.font())
+        small = QFont(self.font())
+        small.setPixelSize(12)
+        p.setFont(small)
+        p.setPen(faint)
+        for at, text in self._hint_at:
+            p.drawText(QRectF(at.x(), at.y() - 10, 400, 20), Qt.AlignmentFlag.AlignVCenter, text)
+        if self._none_at is not None:
+            p.setFont(chip_font)
+            p.drawText(QRectF(self._none_at.x(), self._none_at.y(), 400, 22), Qt.AlignmentFlag.AlignVCenter,
+                       tr("No entry matches."))
         p.setFont(chip_font)
         for r, e in self.chips:
             on_ring = e["id"] in self.slots
@@ -1279,7 +2130,7 @@ class RingEditor(QWidget):
                      QPen(white if on_ring else QColor(theme.LINE_STRONG), 1.5))
             p.drawRoundedRect(r, self.CHIP_H / 2, self.CHIP_H / 2)
             p.setPen(faint if lifted else white)
-            p.drawText(r, Qt.AlignmentFlag.AlignCenter, e["name"])
+            p.drawText(r, Qt.AlignmentFlag.AlignCenter, self._chip_text(e))
         if self.drag:
             name = by_id.get(self.drag[0], {}).get("name", "")
             w = p.fontMetrics().horizontalAdvance(name) + 26

@@ -12,10 +12,11 @@ import pytest
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("win"), reason="UI Automation is Windows")
 
 FIELD = (
-    "import time, ctypes\n"
+    "import sys, time, ctypes\n"
     "from PyQt6.QtWidgets import QApplication, QLineEdit\n"
     "a = QApplication([])\n"
     "e = QLineEdit('keep this marked part')\n"
+    "e.setReadOnly(sys.argv[1] == 'ro')\n"
     "e.resize(320, 40); e.show(); e.activateWindow(); e.raise_(); e.setFocus()\n"
     "e.setSelection(10, 6)\n"
     "for _ in range(20): a.processEvents(); time.sleep(0.05)\n"
@@ -28,10 +29,13 @@ def _foreground():
     return int(ctypes.windll.user32.GetForegroundWindow() or 0)
 
 
-def test_the_marked_text_of_another_programs_field():
+@pytest.mark.parametrize("read_only", [False, True])
+def test_the_marked_text_of_another_programs_field(read_only):
+    """The marked text, and whether it can be written over (#25): a
+    read-only field cannot."""
     import win_uia
-    proc = subprocess.Popen([sys.executable, "-c", FIELD], stdout=subprocess.PIPE, text=True,
-                            env={**os.environ, "QT_QPA_PLATFORM": "windows"})
+    proc = subprocess.Popen([sys.executable, "-c", FIELD, "ro" if read_only else "rw"], stdout=subprocess.PIPE,
+                            text=True, env={**os.environ, "QT_QPA_PLATFORM": "windows"})
     try:
         hwnd = int(proc.stdout.readline())
         # Without the focus (a CI desktop may refuse to hand it over) the
@@ -46,11 +50,15 @@ def test_the_marked_text_of_another_programs_field():
             r = com.obj(ranges, win_uia.RANGES_GetElement, (ctypes.c_int, 0))
             assert com.text(r, win_uia.RANGE_GetText, (ctypes.c_int, 100)) == "marked"
             assert com.text(root, win_uia.EL_ClassName) == "QLineEdit"
+            seen = com._range_read_only(r)
+            if seen is None:
+                seen = com._control_read_only(root)
+            assert seen is read_only
         finally:
             com.close()
         if _foreground() == hwnd:
             found = win_uia.lookup(hwnd, proc.pid, want_url=False, deadline=3)
-            assert found["marked"] == "marked"
+            assert found["marked"] == "marked" and found["editable"] is (not read_only)
             # Another program in front: its marked text is not taken.
             assert win_uia.lookup(hwnd, proc.pid + 1, want_url=False, deadline=3)["marked"] == ""
     finally:

@@ -113,6 +113,13 @@ RUNTIME_DIR = core.DATA_DIR / "llama.cpp"
 SERVER_LOG = core.STATE_DIR / "llama-server.log"
 
 CTX_SIZE = 4096          # a dictation plus style sample and instructions
+# The answer's budget is tight for the model on this computer: its context
+# (CTX_SIZE) holds the request and the answer, and a small model that does
+# not stop is cut off soon. A server of the user's own or one online gets at
+# least this much: models that must think first (GLM, Qwen 3 on OpenRouter)
+# spend hundreds of tokens on that before the text. A ceiling, not a cost: a
+# model stops when its text is done, and online only what it writes is paid.
+EXTERNAL_MIN_TOKENS = 4096
 DEFAULT_TIMEOUT = 8.0    # seconds; after that the raw text is typed
 DEFAULT_THREADS = 4
 
@@ -558,7 +565,29 @@ class Server:
         }
         r = requests.post(self.url + "/v1/chat/completions", json=body, timeout=timeout)
         r.raise_for_status()
-        return r.json()["choices"][0]["message"]["content"]
+        return answer_text(r.json())
+
+
+def answer_text(data) -> str:
+    """The text of a /chat/completions answer. Raises, with words the user
+    understands, when there is none worth typing: the model only thought
+    (its budget used up on thinking), or its answer was cut off at
+    max_tokens (typed, the end of the dictation would be missing)."""
+    choice = (data.get("choices") or [{}])[0] or {}
+    message = choice.get("message") or {}
+    content = message.get("content")
+    if isinstance(content, list):          # some servers send the text in parts
+        content = "".join(p.get("text", "") for p in content if isinstance(p, dict))
+    content = content if isinstance(content, str) else ""
+    thought = message.get("reasoning") or message.get("reasoning_content") or "<think>" in content
+    text = _THOUGHT.sub("", content).strip()
+    if text.startswith("<think>"):
+        text = ""                          # cut off while still thinking
+    if not text and thought:
+        raise RuntimeError(tr("the model only thought and wrote no text: choose one that need not think first"))
+    if choice.get("finish_reason") == "length":
+        raise RuntimeError(tr("the model's answer was cut off"))
+    return content
 
 
 class ExternalServer:
@@ -606,19 +635,31 @@ class ExternalServer:
     def chat(self, messages, max_tokens: int, timeout: float) -> str:
         body = {
             "messages": messages,
-            "max_tokens": max_tokens,
+            "max_tokens": max(max_tokens, EXTERNAL_MIN_TOKENS),
             "temperature": 0.2,
             "top_p": 0.95,
             # Hybrid-thinking models (Gemma 4, Qwen 3) should answer, not think.
-            # llama-server and vLLM honour this; others ignore the field.
+            # llama-server and vLLM honour this; others ignore the field
+            # (OpenRouter: some models must think, hence EXTERNAL_MIN_TOKENS).
             "chat_template_kwargs": {"enable_thinking": False},
         }
         model = self._model(timeout)
         if model:
             body["model"] = model
         r = requests.post(self.url + "/chat/completions", json=body, headers=self._headers(), timeout=timeout)
+        if r.status_code == 400 and body["max_tokens"] > max_tokens and _too_many_tokens(r):
+            # A server with a small context (vLLM refuses a budget past it):
+            # the tight budget after all.
+            body["max_tokens"] = max_tokens
+            r = requests.post(self.url + "/chat/completions", json=body, headers=self._headers(), timeout=timeout)
         r.raise_for_status()
-        return r.json()["choices"][0]["message"]["content"]
+        return answer_text(r.json())
+
+
+def _too_many_tokens(r) -> bool:
+    """Does this refusal say the budget does not fit the server's context?"""
+    text = (r.text or "").lower()
+    return "token" in text or "context" in text
 
 
 def test_external(url: str, key: str = "", model: str = "", timeout: float = 5.0):
@@ -626,6 +667,9 @@ def test_external(url: str, key: str = "", model: str = "", timeout: float = 5.0
     s = ExternalServer(url, model, key)
     try:
         r = requests.get(s.url + "/models", headers=s._headers(), timeout=timeout)
+        if r.status_code in (401, 403):
+            return False, (tr("The server at {url} wants its API key: enter it under API key.", url=s.url)
+                           if not key else tr("The server at {url} did not accept the API key.", url=s.url))
         r.raise_for_status()
         names = [m.get("id", "") for m in r.json().get("data", [])]
     except Exception as e:
@@ -725,7 +769,7 @@ _THOUGHT = re.compile(r"<\|channel>.*?<channel\|>|<think>.*?</think>", re.S)
 
 
 def _clean(out: str) -> str:
-    out = _THOUGHT.sub("", out).strip()
+    out = _THOUGHT.sub("", out or "").strip()
     # A model that wraps its answer in quotes gets them taken off again.
     if len(out) >= 2 and out[0] == out[-1] and out[0] in "\"'„“":
         out = out[1:-1].strip()
@@ -738,6 +782,10 @@ EDIT_PROMPT = """You are a text editor. The user has selected a piece of text an
 - Keep everything the instruction does not ask to change: facts, names, numbers, the language (unless told to translate), the form of address.
 - When the instruction is unclear, make the smallest sensible change.
 - Output only the new text."""
+
+# Marked text and a place for the written-text model, nothing said: what
+# "Written text" does to it (a translation or a mode brings its own instructions).
+MARKED_CLEAN = "Correct spelling, grammar and punctuation. Keep the wording and the language."
 
 
 CONTEXT_BEFORE_MAX = 1500   # characters before the cursor, the end of them
@@ -834,13 +882,14 @@ def keep_leading_break(out: str, raw: str) -> str:
 
 
 def build_messages(cfg, text: str, app: str, title: str, mode: str = "", notes: str = "", selection: str = "",
-                   context_before: str = "", context_after: str = ""):
+                   context_before: str = "", context_after: str = "", style=None):
     """The chat messages for one dictation.
 
     notes: per-destination notes sent by the client (the phone's "tone per
     app"); treated like a window rule and placed before the server's own.
     selection: when set, the dictation is an instruction applied to this text
-    (edit mode); the answer replaces the selection.
+    (edit mode); the answer replaces the selection. With nothing said (text
+    empty) the mode's instructions are the instruction, else MARKED_CLEAN.
     context_before / context_after: the text already in the field around the
     cursor; the answer continues it and leaves it out.
     """
@@ -851,10 +900,15 @@ def build_messages(cfg, text: str, app: str, title: str, mode: str = "", notes: 
             user.append("Destination (the program and window the text is in): " + where)
         if notes and notes.strip():
             user.append("Notes for this destination: " + notes.strip())
+        spoken = text.strip()
         if mode and mode.strip():
-            user.append("Additional instruction: " + mode.strip())
+            # Nothing said (marked text, a place chosen): the place's instructions are the instruction.
+            user.append(("Additional instruction: " if spoken else "Instruction: ") + mode.strip())
+        elif not spoken:
+            user.append("Instruction: " + MARKED_CLEAN)
         user.append("Selected text:\n" + selection.strip())
-        user.append("Instruction (spoken): " + text.strip())
+        if spoken:
+            user.append("Instruction (spoken): " + spoken)
         return [
             {"role": "system", "content": EDIT_PROMPT},
             {"role": "user", "content": "\n".join(user)},
@@ -871,7 +925,8 @@ def build_messages(cfg, text: str, app: str, title: str, mode: str = "", notes: 
                       "these, replace it with the listed form, copied exactly, including "
                       "its capitalisation and punctuation:\n"
                       + "\n".join("- " + w for w in vocab))
-    style = (cfg.get("polish_style") or "").strip()
+    # The entry's own style sample; None: the one for all from older settings (polish_style).
+    style = ((cfg.get("polish_style") if style is None else style) or "").strip()
     if style:
         system.append("Sample of the writer's own texts. Match this voice, "
                       "vocabulary and sentence length:\n---\n" + style + "\n---")
@@ -908,16 +963,22 @@ def build_messages(cfg, text: str, app: str, title: str, mode: str = "", notes: 
     ]
 
 
-SIGNATURE_MARK = "{signature}"   # in a mode's instructions: add polish_signature to the result
+SIGNATURE_MARK = "{signature}"   # older settings: in a mode's instructions, add polish_signature to the result
 
 
 def polish(cfg, text: str, app: str = "", title: str = "", mode: str = "", notes: str = "", selection: str = "",
-           context_before: str = "", context_after: str = "", timeout: Optional[float] = None) -> str:
+           context_before: str = "", context_after: str = "", timeout: Optional[float] = None,
+           style: Optional[str] = None, signature: Optional[str] = None) -> str:
     """Return the polished text. Raises when the server is not ready or the
     request fails; the caller then types the raw text. timeout: seconds for
     the model's answer (default: the polish_timeout setting)."""
+    # style, signature: the entry's own (pie.mode_entry). None: the older
+    # settings, one style for all and polish_signature for instructions with
+    # {signature} (a server whose settings were not moved into the entries).
     # The signature is added here, not by the model, so it arrives word for word.
-    signature = (cfg.get("polish_signature") or "").strip() if SIGNATURE_MARK in mode else ""
+    if signature is None:
+        signature = (cfg.get("polish_signature") or "") if SIGNATURE_MARK in mode else ""
+    signature = signature.strip()
     mode = mode.replace(SIGNATURE_MARK, "")
     s = get_server(cfg)
     if s is None:
@@ -939,7 +1000,7 @@ def polish(cfg, text: str, app: str = "", title: str = "", mode: str = "", notes
         # again before the dictation (strip_echo takes it off).
         max_tokens = min(CTX_SIZE // 2, max_tokens + 128)
     messages = build_messages(cfg, text, app, title, mode, notes=notes, selection=selection,
-                              context_before=context_before, context_after=context_after)
+                              context_before=context_before, context_after=context_after, style=style)
     out = _clean(s.chat(messages, max_tokens=max_tokens, timeout=timeout))
     if (context_before.strip() or context_after.strip()) and not selection:
         # The model's answer goes in at the cursor: without the text that is

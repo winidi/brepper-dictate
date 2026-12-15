@@ -50,7 +50,7 @@ Don't move the mouse, and you get exactly what you said.
 
 | Point at | You get |
 |---|---|
-| **Centre** | *Verbatim*: exactly what you said |
+| **Centre** | *Verbatim*: exactly what you said (or *Written text*, if you set the centre so) |
 | **Written text** | What you said, cleaned up: fillers and false starts gone, punctuation fixed, your wording kept |
 | **English** | Your words translated into natural English |
 | **Email** | A complete email: subject, greeting, body, placeholders like `[Name]` for what you didn't say |
@@ -68,9 +68,10 @@ Click a slice and the circle folds into a small pill, so you can click through w
 
 <img src="docs/media/agent.gif" width="720" alt="Hold Ctrl, double-click two GitHub pages, ask Claude which is faster on an RTX 5090; the answer appears next to the pointer, then Continue in terminal opens the same conversation in Claude Code">
 
-- **Point at windows**: while you hold the key, **double-click** up to five windows. Their titles, the text you marked and a picture of each go with your question.
+- **Tiles**: a place on the circle that opens a circle of its own, for the entries you use less often. Rest on it or click it, pick, let go.
+- **Point at windows**: while you hold the key, **double-click** up to five windows. Their titles, the text you marked and a picture of each go with your question. Only part of one? Double-click, keep the button down on the second click and **drag** across it: just that area goes along.
 - **Bring your agent**: [Hermes](https://github.com/NousResearch/hermes-agent), **Claude Code** and **Pi** on your PC with their own skills and logins, or any OpenAI-compatible server: Ollama, LM Studio, Open WebUI, LiteLLM, n8n.
-- **Keep talking**: the answer window takes follow-ups by voice or keyboard. Drafts the agent writes get their own *Copy* and *Insert*.
+- **Keep talking**: the answer window takes follow-ups by voice or keyboard. Drafts the agent writes get their own *Copy* and *Insert*. It belongs to the window you asked in: minimize that window and the answer goes with it, restore it and the answer is back.
 - **Pick up later**: conversations are kept on your PC. Open one again in Brepper, or press *Continue in terminal* and carry on in Claude Code, pictures included.
 - **In a terminal**: dictate straight into Claude Code, and the windows you clicked arrive as attached images.
 
@@ -92,6 +93,7 @@ Pairing is one QR code. The connection is end-to-end encrypted (WireGuard) and g
 
 - Windows 10 or 11, or Linux with an **X11 session** (on Ubuntu: *Ubuntu on Xorg* at the login screen)
 - **Wayland** works for dictation, but the circle and the window pictures need X11 for now. On GNOME Wayland the shell's own on-screen display names the mode instead of the circle.
+- On Wayland with a keyboard other than US (German, Swiss, French …), install **`dotool`** (Fedora: `sudo dnf install dotool`). It types the letters of your layout; without it the fallback `ydotool` sends US keys, so umlauts go missing and y/z swap. Some distributions no longer offer an X11 session at all (Fedora 45 with KDE Plasma 6.8).
 - A microphone, about 1 GB of disk space, any recent CPU. A GPU only speeds up the optional writing help.
 - On Wayland, Brepper also asks once for permission to read the hotkey (group `input`). Log out and back in after that.
 

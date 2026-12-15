@@ -136,6 +136,9 @@ LINE_CONTROL = "#646B80"       # the edge of buttons and fields: 3.5:1 on the gr
 ICON_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{w}" viewBox="0 0 {w} {w}">'
             '{body}</svg>')
 ICONS = {
+    "search": (16, '<circle cx="7" cy="7" r="4.6" fill="none" stroke="{c}" stroke-width="1.5"/>'
+                   '<line x1="10.4" y1="10.4" x2="14" y2="14" stroke="{c}" stroke-width="1.5" '
+                   'stroke-linecap="round"/>'),
     "down": (12, '<path d="M2.5 4.5 L6 8 L9.5 4.5" fill="none" stroke="{c}" stroke-width="1.8" '
                  'stroke-linecap="round" stroke-linejoin="round"/>'),
     "up": (12, '<path d="M2.5 7.5 L6 4 L9.5 7.5" fill="none" stroke="{c}" stroke-width="1.8" '
