@@ -4,6 +4,7 @@ import html
 import math
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -23,7 +24,7 @@ for _stream in ("stdout", "stderr"):
 
 import numpy as np
 from PyQt6 import sip
-from PyQt6.QtCore import QBuffer, QIODevice, QPoint, QRect, QRectF, Qt, QObject, QTimer, QUrl, pyqtSignal
+from PyQt6.QtCore import QBuffer, QEvent, QIODevice, QPoint, QRect, QRectF, Qt, QObject, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import (QAction, QColor, QCursor, QDesktopServices, QFont, QFontMetrics, QGuiApplication, QIcon,
                          QImage, QPainter, QPen, QPixmap)
 from PyQt6.QtWidgets import (
@@ -410,6 +411,8 @@ class Bridge(QObject):
     quiet_started = pyqtSignal()              # an entry without an answer went to its agent: ready again
     mode_changed = pyqtSignal(object)         # pie segment index or None
     live_text = pyqtSignal(str)               # all heard so far in the running take (core.start_live_take)
+    spot_words = pyqtSignal(str, float, str, str, str, str)   # Spot: words, seconds, page address, window title, Brepper Online draft id and text
+    edit_take = pyqtSignal(str, object)       # the text card was clicked: the words to edit, how they go on (_on_edit_take)
     error = pyqtSignal(str)
     notify = pyqtSignal(str, str, int)   # msg, urgency, timeout_ms
     capslock_done = pyqtSignal(bool, str)   # managed flag, message: result of the worker thread
@@ -468,6 +471,77 @@ class ForeignFocus:
                 u.SetForegroundWindow(self.hwnd)
 
 
+def spot_offer_due(cfg, placed) -> bool:
+    """Does "Put Spot on the circle" open by itself? Signed in to Trail, never
+    asked before, and Spot on no place yet (placed: on the circle or in a
+    tile, as whoever asks has the circle)."""
+    return bool(cfg.get("trail_token")) and not cfg.get("trail_spot_offered") and not placed
+
+
+class SpotPlaceDialog(QDialog):
+    """Which place of the circle Spot gets: the places as they are (an
+    empty one first, chosen already), one picked. Nothing changes here;
+    whoever opens it puts Spot on .place() when it is accepted. signed_in:
+    opened right after signing in to Trail, and says so. Gone once closed,
+    and closed when its parent hides: nobody would find it again."""
+
+    def __init__(self, places, signed_in=False, parent=None):
+        """places: what sits on each place of the circle (pie.circle_places)."""
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.setWindowTitle(tr("Put Spot on the circle"))
+        v = QVBoxLayout(self)
+        v.setContentsMargins(20, 18, 20, 14)
+        if signed_in:
+            v.addWidget(QLabel(tr("You are signed in to Trail.")))
+        # The menu path in one piece: it does not wrap at its ">".
+        question = QLabel(tr("Which place should Spot get? What is there now stays available under "
+                             "Settings\u00a0>\u00a0Circle."))
+        question.setWordWrap(True)
+        v.addWidget(question)
+        names = pie.PLACE_NAMES[len(places)]
+        v.addSpacing(theme.SPACE["xs"])
+        self.group = QButtonGroup(self)          # the button's id is its place on the circle
+        # The empty places first: Spot there takes nothing away.
+        for i in sorted(range(len(places)), key=lambda i: places[i] is not None):
+            what = places[i]["name"].replace("&", "&&") if places[i] else tr("empty")    # "&" is no shortcut here
+            choice = QRadioButton(f"{tr(names[i])}: {what}")
+            self.group.addButton(choice, i)
+            v.addWidget(choice)
+        v.addSpacing(theme.SPACE["s"])
+        buttons = QDialogButtonBox()
+        self.put_btn = buttons.addButton(tr("Put Spot here"), QDialogButtonBox.ButtonRole.AcceptRole)
+        later = buttons.addButton(tr("Later"), QDialogButtonBox.ButtonRole.RejectRole)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        v.addWidget(buttons)
+        # Enter on a place puts Spot there. Set once the button is in the
+        # dialog: before, Qt has no dialog to tell and forgets it.
+        self.put_btn.setDefault(True)
+        if None in places:
+            self.group.buttons()[0].setChecked(True)
+            self.group.buttons()[0].setFocus()
+        else:
+            # Nothing chosen yet: a focus ring on the first place would look chosen.
+            later.setFocus()
+        self.put_btn.setEnabled(self.place() is not None)
+        self.group.idToggled.connect(lambda *_: self.put_btn.setEnabled(self.place() is not None))
+        if parent is not None:
+            parent.installEventFilter(self)
+
+    def eventFilter(self, obj, event):
+        # The parent hidden by the app (the Spot window gone, the settings
+        # closed), not minimised: the question goes with it, as "Later".
+        if (obj is self.parent() and event.type() == QEvent.Type.Hide and not event.spontaneous()
+                and self.isVisible()):
+            self.reject()
+        return False
+
+    def place(self):
+        """The place picked (its number on the circle), or None."""
+        return self.group.checkedId() if self.group.checkedButton() else None
+
+
 class SettingsDialog(QDialog):
     # Bridge signals for the background download threads.
     _dl_status = pyqtSignal(str)
@@ -480,6 +554,10 @@ class SettingsDialog(QDialog):
     # the written-text switch, saved at once without waiting for Save.
     polish_source_ready = pyqtSignal(dict)
     bot_ready = pyqtSignal(dict)        # bot settings that passed the connection test
+    # Signed in to Trail or out: {"trail_token", "trail_handle"}, and
+    # "trail_spot_offered" once the question where Spot goes came. Saved at
+    # once, so Cancel does not take them back.
+    trail_ready = pyqtSignal(dict)
 
     POLISH_SOURCE_KEYS = ("polish_enabled", "polish_backend", "polish_external_url",
                           "polish_external_model", "polish_external_key",
@@ -571,6 +649,7 @@ QPushButton#addEntry:focus {{ border: 2px solid {theme.TEXT}; padding: 4px 11px 
 
         self.tabs.currentChanged.connect(self._on_tab)
         self._refresh_ask_wait()
+        self._refresh_spot_offer()
         # A button on a page is as wide as its words, not as the page (theme: pills).
         for b in self.tabs.findChildren(QPushButton):
             b.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
@@ -738,7 +817,8 @@ QPushButton#addEntry:focus {{ border: 2px solid {theme.TEXT}; padding: 4px 11px 
 
     def _show(self, widget, on):
         """Show or hide a form row (field and label), whichever page it is on."""
-        for f in (self.form, self.adv_form, getattr(self, "pl_form", None), getattr(self, "entry_form", None)):
+        for f in (self.form, self.adv_form, getattr(self, "pl_form", None), getattr(self, "entry_form", None),
+                  getattr(self, "trail_form", None)):
             if f is not None and f.getWidgetPosition(widget)[0] >= 0:
                 f.setRowVisible(widget, on)
                 return
@@ -790,6 +870,8 @@ QPushButton#addEntry:focus {{ border: 2px solid {theme.TEXT}; padding: 4px 11px 
         self.provider_box = QComboBox()
         # The offline model first, the cloud and server providers follow as "Optional".
         for pid, pdef in sorted(core.PROVIDERS.items(), key=lambda kv: not kv[1].get("is_local")):
+            if pdef.get("trail") and not core.ONLINE_FOR_ALL and pid != cfg.get("provider"):
+                continue    # for Spots only for now; still listed where chosen, so Save does not switch it
             label = tr(pdef["label"]) if pdef.get("is_local") else tr("Optional: {label}", label=tr(pdef["label"]))
             self.provider_box.addItem(label, pid)
         i = self.provider_box.findData(cfg.get("provider", core.FRESH_PROVIDER))
@@ -834,7 +916,7 @@ QPushButton#addEntry:focus {{ border: 2px solid {theme.TEXT}; padding: 4px 11px 
         self._keys = {
             pid: cfg.get(pdef["key_field"], "")
             for pid, pdef in core.PROVIDERS.items()
-            if pdef.get("key_field")
+            if pdef.get("key_field") and not pdef.get("trail")     # Brepper Online: the Trail sign-in, not a key
         }
 
         self.model_box = QComboBox()
@@ -911,6 +993,7 @@ QPushButton#addEntry:focus {{ border: 2px solid {theme.TEXT}; padding: 4px 11px 
         v.addWidget(self.hint)
         f2 = QFormLayout()
         f2.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        self._build_trail_rows(f2)
         self._section(f2, tr("Names and terms"))
         f2.addRow(self._note(tr("One per line (optional). Fixes words the recognizer spells by sound. "
                                 "\"Wrong -> Right\" replaces a word in every transcript.")))
@@ -1023,6 +1106,150 @@ QPushButton#addEntry:focus {{ border: 2px solid {theme.TEXT}; padding: 4px 11px 
         label.setTextFormat(Qt.TextFormat.RichText)
         label.setStyleSheet(theme.caption_css())
         return label
+
+    # ------------------------------------------------------------------ Trail
+    def _build_trail_rows(self, f):
+        """Signing this computer in to Brepper Trail: a page opens in the
+        browser where the sign-in is confirmed; the token is kept at once."""
+        self._section(f, tr("Trail"))
+        f.addRow(self._note(tr("Post web pages with what you say about them into Trails on brepper.com: put "
+                               "\"Spot\" on the circle.")))
+        self.trail_status = QLabel()
+        self.trail_status.setWordWrap(True)
+        self.trail_btn = QPushButton()
+        self.trail_btn.clicked.connect(self._trail_toggle)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(self.trail_status, 1)
+        row.addWidget(self.trail_btn)
+        wrap = QWidget()
+        wrap.setLayout(row)
+        f.addRow(tr("Account:"), wrap)
+        # Signed in, but Spot nowhere on the circle: one click to give it a
+        # place. An offer, not a warning.
+        self.trail_form = f
+        self.spot_offer_row = QWidget()
+        offer = QHBoxLayout(self.spot_offer_row)
+        offer.setContentsMargins(0, 0, 0, 0)
+        self.spot_offer_note = self._note("")
+        offer.addWidget(self.spot_offer_note, 1)
+        self.spot_offer_btn = QPushButton(tr("Put on the circle …"))
+        self.spot_offer_btn.clicked.connect(lambda: self._choose_spot_place())
+        offer.addWidget(self.spot_offer_btn)
+        f.addRow("", self.spot_offer_row)
+        self._spot_put = False          # a place chosen for Spot in this dialog, written by Save
+        self.trail_page_spots = QCheckBox(tr("Show when the page in the browser has Spots"))
+        self.trail_page_spots.setChecked(bool(self.cfg.get("trail_page_spots", True)))
+        self.trail_page_open = QCheckBox(tr("Open them right away"))
+        self.trail_page_open.setChecked(bool(self.cfg.get("trail_page_open", False)))
+        self.trail_page_spots.toggled.connect(self.trail_page_open.setEnabled)
+        self.trail_page_open.setEnabled(self.trail_page_spots.isChecked())
+        f.addRow(tr("Spots on pages:"), self.trail_page_spots)
+        f.addRow("", self.trail_page_open)
+        f.addRow(self._note(tr("Brepper reads the address of the tab in front from the browser's own session file "
+                               "and compares it here, on this computer. Only when the page is in one of your Trails "
+                               "does it ask Trail for its Spots.")))
+        self.trail_own_models = QCheckBox(tr("Only my own models"))
+        self.trail_own_models.setChecked(bool(self.cfg.get("trail_own_models", False)))
+        f.addRow(tr("Models:"), self.trail_own_models)
+        f.addRow(self._note(tr("Brepper then sends neither recordings nor text to the server's models: Schrifttext "
+                               "is written only by your own model, and no topic is suggested. The finished Spot "
+                               "still goes to Brepper Trail when you post it.")))
+        self._trail_pairing = None
+        self._trail_error = ""
+        self.finished.connect(lambda _r: self._trail_pairing is not None and self._trail_pairing.stop())
+        self._refresh_trail()
+
+    def _refresh_trail(self):
+        waiting = self._trail_pairing is not None and self._trail_pairing.running
+        handle = self.cfg.get("trail_handle") or ""
+        if waiting:
+            text, button = tr("Confirm in the browser that this computer may post. Waiting …"), tr("Cancel")
+        elif self.cfg.get("trail_token"):
+            text = tr("Signed in as @{handle}", handle=handle) if handle else tr("Signed in.")
+            button = tr("Sign out")
+        else:
+            text, button = self._trail_error or tr("Not signed in."), tr("Sign in")
+        self.trail_status.setText(text)
+        self.trail_status.setStyleSheet(f"color: {theme.ERROR};" if self._trail_error and not waiting else "")
+        self.trail_btn.setText(button)
+        if getattr(self, "_shown_provider", None) and core.PROVIDERS[self._shown_provider].get("trail"):
+            self.on_provider_changed()
+        self._refresh_spot_offer()
+
+    def _refresh_spot_offer(self):
+        """The line that offers Spot a place: signed in, and Spot on no place
+        of the circle as the editor has it now (a tile counts). Once a place
+        is chosen here it says that Save gives it."""
+        if not hasattr(self, "pl_ring"):        # the circle page is built after this one
+            return
+        placed = self.pl_ring.placed(pie.SPOT_ID)
+        pending = self._spot_put and placed
+        self.spot_offer_note.setText(tr("Spot gets its place when you save.") if pending
+                                     else tr("Spot is not on your circle yet."))
+        self.spot_offer_btn.setVisible(not pending)
+        self._show(self.spot_offer_row, pending or (bool(self.cfg.get("trail_token")) and not placed))
+
+    def _choose_spot_place(self, signed_in=False):
+        dlg = SpotPlaceDialog(self.pl_ring.circle_places(), signed_in, self)
+        dlg.accepted.connect(lambda: self.put_spot(dlg.place()))
+        dlg.open()
+
+    def put_spot(self, place):
+        """Spot onto a place of the circle in the editor, as a drag puts it
+        there: the editor's slots hold edits whose other half (the entries,
+        the centre) only Save writes, so Save writes this too and Cancel
+        drops it with them."""
+        self._spot_put = True
+        self.pl_ring.put(pie.SPOT_ID, place)
+
+    def _trail_toggle(self):
+        import spot_window
+        import trail_client
+        self._trail_error = ""
+        if self._trail_pairing is not None and self._trail_pairing.running:
+            self._trail_pairing.stop()
+            self._trail_pairing.running = False
+        elif self.cfg.get("trail_token"):
+            # Signed out: the token is forgotten here, and revoked on the server where that works.
+            client = trail_client.TrailClient.from_config(self.cfg)
+
+            def revoke():
+                try:
+                    client.sign_out()
+                except Exception as e:       # noqa: BLE001 — the token is forgotten here either way
+                    core.log.info("trail sign-out on the server: %s", getattr(e, "code", "") or type(e).__name__)
+            threading.Thread(target=revoke, daemon=True).start()
+            self._trail_set({"trail_token": "", "trail_handle": ""})
+        else:
+            if self._trail_pairing is None:
+                self._trail_pairing = spot_window.Pairing(self)
+                self._trail_pairing.done.connect(self.trail_paired)
+                self._trail_pairing.failed.connect(self._trail_failed)
+            self._trail_pairing.start(trail_client.base_url(self.cfg))
+        self._refresh_trail()
+
+    def trail_paired(self, got):
+        """Signed in, here or from the Spot window while this dialog is open:
+        kept at once, and the question where Spot goes when it is due, with
+        the circle as edited here."""
+        values = {"trail_token": got.get("device_token") or "",
+                  "trail_handle": (got.get("me") or {}).get("handle") or ""}
+        due = spot_offer_due(dict(self.cfg, **values), self.pl_ring.placed(pie.SPOT_ID))
+        if due:
+            values["trail_spot_offered"] = True
+        self._trail_set(values)
+        if due:
+            self._choose_spot_place(signed_in=True)
+
+    def _trail_failed(self, message):
+        self._trail_error = message
+        self._refresh_trail()
+
+    def _trail_set(self, values):
+        self.cfg.update(values)
+        self.trail_ready.emit(dict(values))
+        self._refresh_trail()
 
     def _want_link(self):
         """Saves what is in the dialog and opens "Use a workstation" next."""
@@ -1694,6 +1921,9 @@ QPushButton#addEntry:focus {{ border: 2px solid {theme.TEXT}; padding: 4px 11px 
                     "window at the pointer. Set up agents on the Bot page.",
         pie.ASK_NOPIC_ID: "Asks your agent without a picture of the window: for \"put this on my list\" and "
                           "the like.",
+        pie.SPOT_ID: "Brepper Trail: the page in front and what you say about it open in the Spot window, "
+                     "ready to post into a Trail. Click it while speaking and the window shows your words at "
+                     "once. Sign in under General > Trail.",
         pie.VERBATIM_ID: "Types what you said as spoken, on one line, without a model. For when the centre "
                          "gives written text (Centre, above).",
     }
@@ -1744,8 +1974,8 @@ QPushButton#addEntry:focus {{ border: 2px solid {theme.TEXT}; padding: 4px 11px 
             self.entry_info.show()
             for w in widgets:
                 self._show(w, False)
-            if entry_id == pie.VERBATIM_ID:
-                return                         # no model, nothing to tell it
+            if entry_id in (pie.SPOT_ID, pie.VERBATIM_ID):
+                return                           # no model reads it: nothing to instruct
             self.entry_instr.blockSignals(True)
             self.entry_instr.setPlainText(self._builtin_instr.get(entry_id) or self._builtin_shown(entry_id))
             self.entry_instr.setPlaceholderText(tr(self._BUILTIN_PLACEHOLDER.get(
@@ -2316,6 +2546,7 @@ QPushButton#addEntry:focus {{ border: 2px solid {theme.TEXT}; padding: 4px 11px 
         v.addWidget(self.entry_box)
         self.pl_ring.picked.connect(self._show_entry)
         self.pl_ring.changed.connect(self._refresh_place_note)
+        self.pl_ring.changed.connect(self._refresh_spot_offer)
         v.addStretch()
         return page
 
@@ -2658,19 +2889,20 @@ QPushButton#addEntry:focus {{ border: 2px solid {theme.TEXT}; padding: 4px 11px 
         pdef = core.PROVIDERS[pid]
         self._shown_provider = pid
         is_local = pdef.get("is_local", False)
+        trail = bool(pdef.get("trail"))         # Brepper Online: signed in under Trail, no key
 
         # HTTP-provider widgets
-        if not is_local:
+        if not is_local and not trail:
             self.api_key_label.setText(tr("{label} API key:", label=tr(pdef["label"])).rstrip(":"))
             self.api_key_edit.setText(self._keys.get(pid, ""))
             self.api_key_edit.setPlaceholderText(f"{pdef['key_prefix']}...")
 
         # Toggle row visibility. QFormLayout.setRowVisible(widget, bool) hides
         # both the field and its label.
-        self._show(self.api_key_wrap, not is_local)
+        self._show(self.api_key_wrap, not is_local and not trail)
         self._show(self.server_url_edit, pid == "dictate_server")
-        self._show(self.model_box, len(pdef["models"]) > 1 or not is_local)
-        self._show(self.test_btn, not is_local)
+        self._show(self.model_box, (len(pdef["models"]) > 1 or not is_local) and not trail)
+        self._show(self.test_btn, not is_local and not trail)
         self._show(self.local_status_label, is_local)
         self._show(self.local_download_btn, is_local)
         self._show(self.local_progress, is_local and self._downloading_local)
@@ -2690,6 +2922,14 @@ QPushButton#addEntry:focus {{ border: 2px solid {theme.TEXT}; padding: 4px 11px 
             self.hint.setText(tr(
                 "OpenAI key: <a href='https://platform.openai.com/api-keys'>platform.openai.com/api-keys</a>."
             ))
+        elif trail:
+            what = (tr("Brepper's own speech recognition on brepper.com, for a computer without a local model. "
+                       "It uses your Trail account.") if core.ONLINE_FOR_ALL else
+                    tr("Brepper's own speech recognition on brepper.com, for now only for Spots: for everything "
+                       "else choose another one here. It uses your Trail account."))
+            self.hint.setText(what + " " + (
+                tr("Signed in as @{handle}.", handle=self.cfg.get("trail_handle") or "?")
+                if self.cfg.get("trail_token") else tr("Not signed in yet: sign in under Trail below first.")))
         else:
             self.hint.setText(tr(
                 "Get a free Groq API key at <a href='https://console.groq.com'>console.groq.com</a>."
@@ -2813,6 +3053,9 @@ QPushButton#addEntry:focus {{ border: 2px solid {theme.TEXT}; padding: 4px 11px 
             "local_stt_num_threads": int(self.local_threads_box.value()),
             "server_url":            self.server_url_edit.text().strip() or core.DEFAULT_CONFIG["server_url"],
             "server_token":          self._keys.get("dictate_server", ""),
+            "trail_page_spots":      self.trail_page_spots.isChecked(),
+            "trail_page_open":       self.trail_page_open.isChecked(),
+            "trail_own_models":      self.trail_own_models.isChecked(),
             **pc,
             **self._bot_cfg(),
         }
@@ -3434,6 +3677,7 @@ class MainWindow(QMainWindow):
         self.bridge.mode_changed.connect(self.on_mode_changed)
         self.bridge.error.connect(self.on_error)
         self.bridge.live_text.connect(self._on_live_text)
+        self.bridge.edit_take.connect(self._on_edit_take)
         self.bridge.notify.connect(self.on_notify)
         self.bridge.capslock_done.connect(self._on_capslock_done)
         self.bridge.cancel.connect(self.cancel_recording)
@@ -3454,10 +3698,13 @@ class MainWindow(QMainWindow):
         self._phone_dlg = None
         self._settings_dlg = None      # the settings while they are open (open_settings)
         self._link_dlg = None          # "Use a workstation" while it is open (open_link)
+        self._spot_chooser = None      # "Put Spot on the circle" while it waits (_on_trail_paired)
         # Using a workstation (device_link.py): its network client lives as long as Dictate.
         self.link = device_link.Link(self.cfg)
         self.bridge.link_done.connect(self._on_link_started)
         QApplication.instance().aboutToQuit.connect(self.link.stop)
+        QApplication.instance().aboutToQuit.connect(self._keep_spot)
+        self.bridge.spot_words.connect(self._on_spot_words)
         self.last_text = ""
         self.last_raw = ""             # the last dictation as spoken: the circle of the last dictation uses it
         self._redo_text = None         # let go in that circle: the words that go again
@@ -3497,6 +3744,23 @@ class MainWindow(QMainWindow):
         self._live_still_since = 0.0
         self._live_left_at = None      # the pointer went out of the card, when
         self._card_pick = None         # the place the release takes while the card shows
+        # Spot (Brepper Trail, spot_window.py): the window, made at the first Spot.
+        self._spot = None
+        self._spot_take = False        # this take's words go to the Spot window (Spot picked by a click)
+        self._spot_shown = ""          # the Trail of Spot's arc that window shows while the hotkey is held
+        self._spot_target = None       # the Spot window had the keyboard at the press: words at its cursor
+        self._trail_pairing = None     # spot_window.Pairing while signing in from the Spot window
+        self._trail_list = None        # spot_window.TrailList: the Trails for Spot's arc, fetched anew
+        # Spots on the page in front (page_watch.py): the watch, the sign at the browser, the window.
+        self._page_watch = None
+        self._page_sign = None
+        self._page_win = None
+        self._page_data = {}
+        self._page_auto = False        # the window opened by itself, so it goes and comes with its page
+        self._page_closed = set()      # pages whose window was closed by hand: their sign instead, until a restart
+        self._edit_take = False        # the card was clicked: the words open in pie.EditCard at the release
+        self._edit_card = None
+        self._editing = None           # what the edited words need to go on (_on_edit_take)
         # The window context read when the hotkey went down (wm.WMInfo), before
         # the circle or anything else can move the focus. Filled by a thread.
         self.context = wm.WMInfo()
@@ -3728,6 +3992,9 @@ class MainWindow(QMainWindow):
         self._update_timer.timeout.connect(self._maybe_check_for_update)
         self._update_timer.start()
         QTimer.singleShot(60 * 1000, self._maybe_check_for_update)
+        QTimer.singleShot(3000, self._start_page_watch)
+        if self.cfg.get("trail_token"):
+            self._trails().refresh()
 
         if self.cfg.get("phone_access"):
             self._start_phone_access()
@@ -3992,8 +4259,10 @@ class MainWindow(QMainWindow):
         """The settings and "Use a workstation" block only the main window
         (theme.run_modal), so the tray menu or the circle could open one while
         the other is open, and its Save would undo the other's changes. One at
-        a time: the open one comes to the front instead (True)."""
-        for dlg in (self._settings_dlg, self._link_dlg):
+        a time: the open one comes to the front instead (True). So does "Put
+        Spot on the circle" while it waits: the settings' Save would drop the
+        place chosen there."""
+        for dlg in (self._settings_dlg, self._link_dlg, self._spot_chooser):
             if dlg is not None:
                 dlg.showNormal()
                 dlg.raise_()
@@ -4066,6 +4335,7 @@ class MainWindow(QMainWindow):
             dlg.tabs.setCurrentIndex(tab)
         dlg.polish_source_ready.connect(self._on_polish_source_ready)
         dlg.bot_ready.connect(self._on_bot_ready)
+        dlg.trail_ready.connect(self._on_trail_ready)
         self._settings_dlg = dlg
         try:
             accepted = theme.run_modal(dlg) == QDialog.DialogCode.Accepted
@@ -4091,6 +4361,7 @@ class MainWindow(QMainWindow):
                 self.a_polish.setChecked(bool(self.cfg.get("polish_enabled")))
                 self.a_polish.blockSignals(False)
             self._start_polish_if_needed()
+            self._start_page_watch()
             if dlg.want_link:
                 QTimer.singleShot(0, lambda: self.open_link(dlg.link_code))
 
@@ -4212,12 +4483,16 @@ class MainWindow(QMainWindow):
             # Pressed in an answer window: a follow-up there, and Brepper's own
             # window is no picture worth sending along.
             self._answer_target = self._focused_answer()
+            # Pressed in the Spot window: the words go in at its cursor.
+            self._spot_take = False
+            self._spot_target = next((w for w in (self._spot, self._page_win)
+                                      if w is not None and w.wants_dictation()), None)
             self._grab_window()
             self._capture_context()
         if self.cfg["mode"] == "ptt":
             if self.start_recording():
                 self.recording_active = True
-                self._pie_start()
+                self._take_start()
         else:
             # Toggle: the circle shows from the first press until the second,
             # which takes the place the pointer moved to.
@@ -4226,7 +4501,283 @@ class MainWindow(QMainWindow):
                 self.recording_active = False
             elif self.start_recording():
                 self.recording_active = True
-                self._pie_start()
+                self._take_start()
+
+    def _take_start(self):
+        """The take began: the circle around the pointer. With the Spot
+        window in front the words go in at its cursor; no circle then."""
+        if self._spot_target is not None:
+            self._spot_target.dictation_start()
+            return
+        self._pie_start()
+
+    # ------------------------------------------------------------------ Spot (Brepper Trail)
+    def _spot_window(self):
+        if self._spot is None:
+            import spot_window
+            self._spot = spot_window.SpotWindow(self.cfg, save_cfg=lambda: core.save_config(self.cfg))
+            self._spot.sign_in_requested.connect(self._spot_sign_in)
+            self._spot.posted.connect(self._on_spot_posted)
+        return self._spot
+
+    def _spot_page(self):
+        """The address and title of the window the hotkey was pressed in
+        (read at the press, wm.py; its lookup may still run for a moment)."""
+        t = self._context_thread
+        if t is not None and t.is_alive():
+            t.join(0.3)
+        info = self.context or wm.WMInfo()
+        return info.url, info.window_title
+
+    def _open_spot_live(self):
+        """Spot picked while the hotkey is held: its window now, without the
+        keyboard (the browser keeps it, so its address can still be read),
+        the words as they are heard."""
+        self._spot_take = True
+        self._spot_shown = ""
+        url, title = self._spot_page()
+        spot = self._spot_window()
+        spot.begin(url, title, at=QCursor.pos(), live=True)
+        spot.started = self.press_time
+        if self._live_text:
+            spot.set_live(self._live_text)
+        core.log.info("Spot window opened during the take (%s)", "address known" if url else "no address yet")
+
+    def _spot_follow_lock(self):
+        """A place picked by a click (or an arrow key) while folded: Spot
+        opens its window at once, on the Trail of the piece clicked; another
+        place closes the one this take opened."""
+        mode = self._chosen(*(self._pie_lock or (None, [], None)))
+        if pie.is_spot(mode):
+            if not self._spot_take:
+                self._open_spot_live()
+            self._spot_aim(mode, picked=True)
+        elif self._spot_take:
+            self._spot_take = False
+            if self._spot is not None:
+                self._spot.cancel_take()
+
+    def _spot_follow(self):
+        """The Spot window open for this take shows the Trail a release now
+        would post into: the piece of Spot's arc the pointer is on (in the
+        circle opened again from the pill), or the one clicked before."""
+        if self._spot_take and self._spot is not None:
+            mode = self._chosen(*self._release_place(QCursor.pos()))
+            if pie.is_spot(mode):
+                self._spot_aim(mode)
+
+    def _spot_aim(self, mode, picked=False):
+        """The Spot window on the Trail of the piece of Spot's arc in mode:
+        picked (a click, an arrow key, the release) it is the one used last
+        from now on, else only shown. No piece, or "More …": once another
+        was shown, the window's own Trail (the one used last) is back."""
+        slug = pie.trail_of(mode)
+        if slug and slug != pie.MORE_TRAILS:
+            (self._spot.choose_trail if picked else self._spot.show_trail)(slug)
+            self._spot_shown = slug
+        elif self._spot_shown:
+            self._spot.show_trail(self._spot.usual_trail())
+            self._spot_shown = ""
+
+    def _spot_words(self, raw, secs, ctx):
+        """Let go on Spot: the page's address (copied from the address bar
+        while the browser is still in front, as for an agent), and the words
+        to the Spot window, with the draft Brepper Online kept of this take
+        (none for the last dictation again). Worker thread: the take's own."""
+        self._copy_address(force=True)
+        self._spot_address()
+        info = self.context or wm.WMInfo()
+        draft = core.trail_draft()
+        self.bridge.spot_words.emit(raw, float(secs), info.url, info.window_title, draft.get("id") or "",
+                                    draft.get("text") or "")
+        self._remember(raw, raw, secs, ctx, "Spot")
+
+    def _spot_address(self):
+        """Windows, signed out of Trail: the page's address was not read at
+        the press (_capture_context). Read it now that Spot is picked, while
+        the window the hotkey was pressed in is still in front; the Spot
+        window takes it with the words (SpotWindow.finish). Worker thread."""
+        import trail_client
+        t = self._context_thread
+        if t is not None and t.is_alive():
+            t.join(1.0)
+        info = self.context
+        if not core.IS_WINDOWS or info is None or info.url or trail_client.signed_in(self.cfg):
+            return
+        try:
+            now = wm.get_backend().get_info(deep=True)
+        except Exception:
+            core.log.exception("reading the page's address for Spot")
+            return
+        # Another window in front by now (the pointer went on through other windows): not that page.
+        if now.url and now.window_title == info.window_title and self.context is info:
+            self.context = replace(info, url=now.url, url_source=now.url_source)
+
+    def _on_spot_words(self, raw, secs, url, title, draft_id, draft_text):
+        self._spot_take = False
+        spot = self._spot_window()
+        if not spot.live and not spot.isVisible():
+            spot.begin(url, title, at=QCursor.pos(), live=True)
+        spot.finish(raw, secs, url, title, draft_id, draft_text)
+        self.last_text = raw
+        self.set_status("ready", tr("Ready"))
+
+    def _keep_spot(self):
+        """Quitting: a Spot not posted yet is kept for the next one."""
+        if self._spot is not None:
+            self._spot.save_draft()
+
+    def _spot_sign_in(self):
+        """ "Sign in" in the Spot window: pairing in the browser; its text stays."""
+        import spot_window
+        import trail_client
+        if self._trail_pairing is None:
+            self._trail_pairing = spot_window.Pairing(self)
+            self._trail_pairing.done.connect(self._on_trail_paired)
+            self._trail_pairing.failed.connect(lambda msg: self._spot is not None and self._spot.sign_in_failed(msg))
+        self._trail_pairing.start(trail_client.base_url(self.cfg))
+
+    def _on_trail_paired(self, got):
+        """Signed in from the Spot window: kept at once, and where Spot goes on
+        the circle asked when that is due (Settings > Trail offers it again).
+        With the settings open they take it: they show the sign-in, and their
+        Save would undo a circle changed behind them."""
+        if self._settings_dlg is not None:
+            self._settings_dlg.trail_paired(got)
+            return
+        values = {"trail_token": got.get("device_token") or "",
+                  "trail_handle": (got.get("me") or {}).get("handle") or ""}
+        due = spot_offer_due(dict(self.cfg, **values), pie.has_spot(self.cfg))
+        if due:
+            values["trail_spot_offered"] = True
+        self._on_trail_ready(values)
+        if not due:
+            return
+        parent = self._spot if self._spot is not None and self._spot.isVisible() else self
+        dlg = SpotPlaceDialog(pie.circle_places(self.cfg, pie.slot_ids(self.cfg)), True, parent)
+        dlg.accepted.connect(lambda: self._put_spot(dlg.place()))
+        dlg.finished.connect(self._spot_chooser_gone)
+        self._spot_chooser = dlg
+        dlg.open()
+
+    def _spot_chooser_gone(self, _result):
+        self._spot_chooser = None
+
+    def _put_spot(self, place):
+        """Spot onto a place of the circle, saved as the circle editor saves a
+        drop there: every place written out, the one place changed. With the
+        settings open, into their editor instead: their Save writes the circle."""
+        if self._settings_dlg is not None:
+            self._settings_dlg.put_spot(place)
+            return
+        self.cfg["pie_slots"] = pie.drop(pie.slot_ids(self.cfg), pie.SPOT_ID, place)
+        core.save_config(self.cfg)
+
+    def _on_trail_ready(self, values):
+        """Signed in to Trail, or out (Settings > Trail, the Spot window): kept at once."""
+        self.cfg.update(values)
+        core.save_config(self.cfg)
+        core.log.info("trail: %s", "signed in" if values.get("trail_token") else "signed out")
+        if values.get("trail_token"):
+            self._trails().refresh()
+        else:
+            import trail_client
+            trail_client.forget_trails()        # Spot's arc offers no Trails signed out
+        if self._spot is not None:
+            self._spot.account_changed()
+        self._start_page_watch()
+
+    def _trails(self):
+        """The Trails for Spot's arc, fetched in the background (spot_window.TrailList)."""
+        if self._trail_list is None:
+            import spot_window
+            self._trail_list = spot_window.TrailList(self.cfg, parent=self)
+        return self._trail_list
+
+    # ------------------------------------------------------------------ Spots on the page in front
+    def _start_page_watch(self):
+        """On or off as signed in and set (Settings > Trail); see page_watch.py."""
+        if self._page_watch is None:
+            if not (wm.get_backend().can_watch and self.cfg.get("trail_token")):
+                return
+            import page_watch
+            self._page_watch = page_watch.PageWatch(self.cfg, parent=self)
+            self._page_watch.found.connect(self._on_page_spots)
+            self._page_watch.moved.connect(self._on_page_moved)
+            self._page_watch.gone.connect(self._on_page_gone)
+        self._page_watch.update()
+
+    def _on_page_spots(self, data):
+        self._page_data = data
+        win = self._page_win
+        # A reply begun on another page is not thrown away for this one: its sign instead.
+        replying_elsewhere = (win is not None and win.isVisible() and win.replying()
+                              and win.data.get("key") != data.get("key"))
+        if self.cfg.get("trail_page_open") and data.get("key") not in self._page_closed and not replying_elsewhere:
+            self._open_page_spots(focus=False)
+            return
+        self._page_left()
+        self._show_page_sign(data)
+
+    def _show_page_sign(self, data):
+        import page_watch
+        if self._page_sign is None:
+            self._page_sign = page_watch.PageSign()
+            self._page_sign.opened.connect(self._open_page_spots)
+            self._page_sign.closed.connect(lambda: self._page_watch is not None and self._page_watch.dismiss())
+        self._page_sign.show_for(data)
+
+    def _on_page_moved(self, front):
+        if self._page_sign is not None and self._page_sign.isVisible():
+            self._page_sign.place(front)
+
+    def _on_page_gone(self):
+        if self._page_sign is not None:
+            self._page_sign.hide()
+        self._page_left()
+
+    def _page_left(self):
+        """The window that opened by itself goes with its page, and comes back with it
+        (_on_page_spots); one opened from the sign stays, and so does a reply under way."""
+        win = self._page_win
+        if win is not None and self._page_auto and win.isVisible() and not win.replying():
+            win.hide()
+
+    def _open_page_spots(self, focus=True):
+        """focus: False when it opens by itself (Settings > Trail > Open them right away)."""
+        import page_watch
+        if self._page_sign is not None:
+            self._page_sign.hide()
+        if not self._page_data:
+            return
+        if self._page_win is None:
+            self._page_win = page_watch.PageSpotsWindow(self.cfg)
+            self._page_win.new_spot.connect(self._page_new_spot)
+            self._page_win.replied.connect(lambda key: self._page_watch is not None and self._page_watch.forget(key))
+            self._page_win.closed.connect(self._on_page_spots_closed)
+        self._page_auto = not focus
+        self._page_win.show_page(self._page_data, near=self._page_data.get("front"), focus=focus)
+
+    def _on_page_spots_closed(self, key):
+        """Closed by hand: not by itself again for this page until Brepper restarts. While the
+        page is in front, its sign keeps the Spots one click away."""
+        self._page_closed.add(key)
+        if self._page_watch is not None and self._page_watch.shown_key == key == self._page_data.get("key"):
+            self._show_page_sign(self._page_data)
+
+    def _on_spot_posted(self, _url):
+        """A Spot or a reply went out: the list of pages, and the Spots window when it is open."""
+        if self._page_watch is not None:
+            self._page_watch.refresh_index()
+        if self._page_win is not None and self._page_win.isVisible():
+            self._page_win.refresh()
+
+    def _page_new_spot(self, url, title):
+        """"New Spot on this page" in the Spots window: the Spot window, ready to type or speak."""
+        spot = self._spot_window()
+        spot.begin(url, title, at=QCursor.pos(), live=False)
+        spot.activateWindow()
+        spot.text.setFocus()
 
     def _make_client(self, backend, reasoning, model="", allow_once=(), own=False):
         """The client that streams one turn from an agent: the bot service,
@@ -4284,12 +4835,13 @@ class MainWindow(QMainWindow):
             raise RuntimeError(tr("empty answer"))
         return text
 
-    def _copy_address(self):
+    def _copy_address(self, force=False):
         """A browser on X11 whose address the accessibility layer did not give:
         copied out of its address bar for the agent (address_copy.py), while the
-        window the hotkey was pressed in is still in front. Worker thread."""
+        window the hotkey was pressed in is still in front. force: for a Spot,
+        whose page is its address, whatever the bot may see. Worker thread."""
         info = self.context
-        if info is None or not self.cfg.get("bot_send_context", True) or not address_copy.possible(info):
+        if info is None or not (force or self.cfg.get("bot_send_context", True)) or not address_copy.possible(info):
             return
         url = address_copy.copy_url(self._press_wid)
         if url and self.context is info:           # not pressed again meanwhile
@@ -5058,6 +5610,8 @@ class MainWindow(QMainWindow):
         p = self._pointer_at(at)
         if self._live_card is not None and self._live_card.holds(p):
             self._last_click = 0.0
+            self._edit_take = True                     # at the release the words open to edit (pie.EditCard)
+            self._live_card.set_content(edit=True)
             return            # on the text card: it took the click, no window below got it
         if self._strip is not None and self._strip.isVisible() and self._strip.geometry().contains(p):
             # On the strip of gathered windows: a click on a tile takes it out.
@@ -5081,6 +5635,7 @@ class MainWindow(QMainWindow):
                 self._pie_lock = None
             self._pie_fold(self._pill.anchor if self._pie_reopened and self._pill is not None else self._pie.centre)
             core.log.info("mode picked on the circle: %s", self._lock_label())
+            self._spot_follow_lock()
             return
         now = at if at is not None else time.monotonic()
         hints = QApplication.styleHints()
@@ -5330,8 +5885,14 @@ class MainWindow(QMainWindow):
         """Read program, window title, pointer and marked text now, in a
         thread: the lookup calls other programs and must not hold up the
         recording or the circle."""
+        import trail_client
         self.context = wm.WMInfo()
-        deep = (bot.configured(self.cfg) or pie.has_webhook(self.cfg)) and self.cfg.get("bot_send_context", True)
+        # Spot: the page's address (Windows: UI Automation, which wakes a
+        # browser's accessibility). Only signed in to Trail: Spot sits on every
+        # new circle, and whoever never posts one should not pay for it at
+        # each press; signed out it is read once Spot is picked (_spot_address).
+        deep = ((bot.configured(self.cfg) or pie.has_webhook(self.cfg)) and self.cfg.get("bot_send_context", True)
+                or pie.has_spot(self.cfg) and trail_client.signed_in(self.cfg))
 
         def work():
             t = time.monotonic()
@@ -5468,17 +6029,21 @@ class MainWindow(QMainWindow):
             self._pie_show(self._tile["places"], pos, title=self._tile["name"])
             return
         ring = self._offer_new_webhook([self._usable(m) for m in pie.ring(self.cfg)])
+        if (not any(m for m in ring if not pie.is_spot(m)) and not self.cfg.get("polish_enabled")
+                and not self.cfg.get("circle_hint_shown")):
+            # A new install: the hotkey works, but nobody would learn of the
+            # circle's places. Spot, on a new circle, works without them.
+            self.cfg["circle_hint_shown"] = True
+            core.save_config(self.cfg)
+            core.notify(tr("The circle with Email and translations needs written text: switch it on in "
+                           "Settings > Written text. Until then the text arrives as spoken."), timeout_ms=10000)
         if not any(ring):
             # Nothing to pick: the circle still shows, as its centre alone, so
             # the user sees that the key was taken and it is recording.
             ring = []
-            if not self.cfg.get("polish_enabled") and not self.cfg.get("circle_hint_shown"):
-                # A new install: the hotkey works, but nobody would learn of the circle's places.
-                self.cfg["circle_hint_shown"] = True
-                core.save_config(self.cfg)
-                core.notify(tr("The circle with Email, Short message and translations needs written text: switch it "
-                               "on in Settings > Written text. Until then the text arrives as spoken."), timeout_ms=10000)
         self._pie_show(ring, pos)
+        if self.cfg.get("trail_token") and pie.has_spot(self.cfg):
+            self._trails().due()            # Spot's Trails, fetched anew now and then: shown at a later press
 
     def _offer_new_webhook(self, ring):
         """The quick way to a webhook entry: with a new webhook's address on
@@ -5559,7 +6124,7 @@ class MainWindow(QMainWindow):
             places = [self._usable(x) for x in m["places"]]
             return dict(m, places=places) if any(places) else None
         if (self.cfg.get("polish_enabled") or m["id"] in pie.ASK_IDS or m["id"] == pie.VERBATIM_ID
-                or pie.is_agent_mode(m) or pie.is_webhook_mode(m)):
+                or pie.is_agent_mode(m) or pie.is_webhook_mode(m) or pie.is_spot(m)):
             return m
         return None
 
@@ -5567,6 +6132,7 @@ class MainWindow(QMainWindow):
         """Show these places as the circle around pos (default the pointer)
         and read the pointer against it. title: a tile's circle."""
         self._pie_modes = ring                      # None where a place is empty
+        self._live_anchor = None                    # a circle just shown: the text card waits for a fresh rest
         modes = [m or {"name": ""} for m in ring]
         overlay = pie.use_overlay()
         follow = overlay and pie.follows_pointer()
@@ -5659,13 +6225,18 @@ class MainWindow(QMainWindow):
         self._hide_pill()
         if self._pie is not None and self._pie.isVisible():
             self._pie.hide()
+        return self._chosen(seg, path, half)
+
+    def _chosen(self, seg, path, half):
+        """The mode a place of the circle shown (with the pieces of its arcs
+        and its half) stands for; None for the centre."""
         if seg is None or seg >= len(self._pie_modes):
             return None
         chosen = self._pie_modes[seg]
         if (chosen or {}).get("places"):
             return None                          # a tile never opened: as spoken
         # The pieces of the arcs ("Ask your bot": Local or Claude, the model,
-        # how long to think) ride along.
+        # how long to think; Spot: the Trail) ride along.
         picked = pie.chosen_pieces(chosen, path)
         if picked:
             chosen = dict(chosen, choices=[c.get("id", "") for c in picked], choice=picked[-1].get("id", ""),
@@ -5773,6 +6344,7 @@ class MainWindow(QMainWindow):
                 self.tracker.segment, list(self.tracker.path), self.tracker.half)
             self._pie.set_state(seg, self.tracker.vector(), path, half, self._tile_progress())
             self._shown = (seg, list(path), half)
+            self._spot_follow()
             # The centre lets clicks through on the first circle (a quick
             # Ctrl+click on a link); opened again from the pill it is
             # "Verbatim", a place like the others.
@@ -5936,6 +6508,7 @@ class MainWindow(QMainWindow):
         self._pie.hide()
         self._hide_strip()
         self._pie_open = self._pie_reopened = False
+        self._spot_follow()                # folded, the release takes the place clicked before
         if self.listener is not None:
             self.listener.track_motion = False
         if self._pill is None:
@@ -6004,6 +6577,7 @@ class MainWindow(QMainWindow):
             self._pie_lock = (seg, path, half) if seg is not None else None
             self._pill.set_text(self._lock_label(), len(self.sources))
             name = self._lock_label()
+            self._spot_follow_lock()
         elif self._pie is not None and self._pie.isVisible():
             if self._redo_keep is not None or self._confirming():
                 return                   # the corner of the last dictation, or a place yet to count: _pie_tick
@@ -6014,7 +6588,10 @@ class MainWindow(QMainWindow):
 
     def start_recording(self) -> bool:
         if not core.provider_key(self.cfg):
-            self.set_status("error", tr("No API key — open Settings"))
+            if core.PROVIDERS.get(self.cfg.get("provider"), {}).get("trail"):
+                self.set_status("error", tr("Brepper Online: not signed in — open Settings > Trail"))
+            else:
+                self.set_status("error", tr("No API key — open Settings"))
             return False
         try:
             self.recorder.start()
@@ -6043,6 +6620,9 @@ class MainWindow(QMainWindow):
         live, self._live_take = self._live_take, None
         if live is not None:
             live.cancel()
+        self._edit_take = False
+        if self._live_card is not None:
+            self._live_card.set_content(edit=False)
         self._hide_live_card()
 
     def _on_live_text(self, text):
@@ -6052,6 +6632,10 @@ class MainWindow(QMainWindow):
         self._live_text = text
         if self._live_card is not None and self._live_card.isVisible():
             self._live_card.set_content(text=text)
+        if self._spot_target is not None:
+            self._spot_target.dictation_live(text)
+        elif self._spot_take and self._spot is not None:
+            self._spot.set_live(text)
 
     def _hide_live_card(self):
         if self._live_card is not None and self._live_card.isVisible():
@@ -6108,9 +6692,10 @@ class MainWindow(QMainWindow):
 
     def _release_place(self, p):
         """The place a release would take with the pointer at p, as _pie_stop
-        reads it: the place pointed at; in a circle opened again from the
-        pill, off its places, the place clicked before (_pie_lock)."""
-        if self._pie_reopened and self._pie is not None and not self._pie.on_places(p, centre=True):
+        reads it: the place pointed at; folded, or in a circle opened again
+        from the pill off its places, the place clicked before (_pie_lock)."""
+        if not self._pie_open or (self._pie_reopened and self._pie is not None
+                                  and not self._pie.on_places(p, centre=True)):
             seg, path, half = self._pie_lock or (None, [], None)
             return seg, list(path), half
         return self.tracker.segment, list(self.tracker.path), self.tracker.half
@@ -6130,6 +6715,18 @@ class MainWindow(QMainWindow):
         # whole pipeline (stop + transcribe) onto a worker thread and update
         # status immediately from the main thread instead.
         self.set_status("transcribing", tr("Transcribing..."))
+        if pie.is_spot(mode):
+            if not self._spot_take:
+                self._open_spot_live()          # let go on Spot: its window at once, the words follow
+            self._spot_aim(mode, picked=True)   # on the Trail of the piece let go on
+            if pie.trail_of(mode) == pie.MORE_TRAILS:
+                self._spot.offer_trails()
+            self._spot_take = False             # the take is over; its words come with spot_words
+            self._spot.stop_listening()
+        elif self._spot_take:
+            self._spot_take = False             # Spot was picked, then another place
+            if self._spot is not None:
+                self._spot.cancel_take()
         # Detach here, on the GUI thread: the take now belongs to the worker,
         # so pressing the hotkey again right away starts a fresh recording
         # instead of being swallowed by the worker's delayed stop.
@@ -6146,8 +6743,17 @@ class MainWindow(QMainWindow):
             shots = self._save_shots()
         redo, self._redo_text = self._redo_text, None     # let go in the circle of the last dictation
         live, self._live_take = self._live_take, None
+        edit = None
+        if self._edit_take and self._live_card is not None and redo is None:
+            # The card was clicked: the words open there to edit, and go on
+            # to the window in front now once they are sent.
+            edit = {"spot": self._live_card.geometry().topLeft(), "wid": self._active_wid()}
+        self._edit_take = False
+        if self._live_card is not None:
+            self._live_card.set_content(edit=False)
         self._hide_live_card()
-        threading.Thread(target=self._stop_and_transcribe_worker, args=(take, ctx, mode, shots, pictures, redo, live),
+        threading.Thread(target=self._stop_and_transcribe_worker, args=(take, ctx, mode, shots, pictures, redo, live,
+                                                                         edit, self._spot_target is not None),
                          daemon=True).start()
 
     def _agent_pictures(self):
@@ -6195,12 +6801,21 @@ class MainWindow(QMainWindow):
 
     def _discard_take(self):
         self._redo_text = None          # nothing goes, the last dictation neither
+        if self._spot_take:
+            self._spot_take = False
+            if self._spot is not None:
+                self._spot.cancel_take()
+        target, self._spot_target = self._spot_target, None
+        if target is not None:
+            target.dictation_end("")
         self._end_live_take()
         take = self.recorder.detach()
         threading.Thread(target=core.Recorder.finish, args=(take,), daemon=True).start()
 
     def _stop_and_transcribe_worker(self, take, ctx=("", ""), mode=None, shots=(), pictures=None, redo=None,
-                                    live=None):
+                                    live=None, edit=None, into_trail=False):
+        """into_trail: dictated into the Spot window or a reply under a Spot
+        (_spot_target), a Spot's take as much as one let go on Spot."""
         if redo is not None:
             # The circle of the last dictation: its words again, through the
             # place let go on; what was said meanwhile does not count.
@@ -6242,7 +6857,16 @@ class MainWindow(QMainWindow):
                              may_keep=not (mode and mode.get("id") in pie.ASK_IDS))
             if live is not None:
                 extra["live"] = live
+            if pie.is_spot(mode) or into_trail:
+                extra["spot"] = True        # Brepper Online takes a Spot's takes only, and keeps their words
             text = core.transcribe(audio, self.cfg, **extra)
+        except core.Refused as e:
+            # The speech recognition said no and why (a take not for a Spot,
+            # Trail's limit for the day): a sentence to show, not a failure
+            # to replay, so no recording is kept.
+            core.log.info("take refused: %.1fs audio", secs)
+            self.bridge.error.emit(str(e))
+            return
         except Exception as e:
             # A network error, HTTP 5xx or a recognizer that failed to load:
             # the case where the audio matters most, so it is kept too (#12).
@@ -6281,7 +6905,66 @@ class MainWindow(QMainWindow):
             self.bridge.error.emit(tr("Nothing transcribed ({secs}s) — {why}", secs=f"{secs:.1f}", why=why))
             return
         self.last_raw = text
+        if edit is not None:
+            # The text card was clicked: first the words to edit (_on_edit_take).
+            self.bridge.edit_take.emit(text, dict(edit, secs=secs, ctx=ctx, mode=mode, shots=shots, pictures=pictures))
+            return
         self._use_words(text, secs, ctx, mode, shots, pictures)
+
+    def _on_edit_take(self, text, job):
+        """The words of a take whose card was clicked, in pie.EditCard where
+        the card was: Enter sends them on as the take would have gone,
+        Escape throws them away. GUI thread."""
+        self.set_status("ready", tr("Ready"))
+        card = self._edit_card
+        if card is None:
+            card = self._edit_card = pie.EditCard()
+            card.sent.connect(self._edit_sent)
+            card.discarded.connect(self._edit_discarded)
+        self._editing = dict(job, heard=text)
+        mode = job.get("mode")
+        card.open(text, (mode or {}).get("name") or "", pie.centre_label(self.cfg), job["spot"])
+
+    def _edit_discarded(self):
+        if self._editing is not None:
+            core.log.info("edited take discarded")
+        self._editing = None
+
+    def _edit_sent(self, edited):
+        """The edited words go on to the window they were meant for, as the
+        take would have gone; words swapped for ones that sound alike are
+        learnt into Names and terms (corrections.py). GUI thread."""
+        job, self._editing = self._editing, None
+        edited = (edited or "").strip()
+        if job is None or not edited:
+            return
+        import corrections
+        pairs = corrections.learnable(job["heard"], edited)
+        if pairs:
+            self.cfg["vocabulary"] = corrections.add_to_vocabulary(self.cfg.get("vocabulary", ""), pairs)
+            core.save_config(self.cfg)
+            core.log.info("learnt from an edit: %d word(s) into Names and terms", len(pairs))
+            core.notify(tr("Learnt for next time: {pairs}", pairs=", ".join(f"{w} → {r}" for w, r in pairs)),
+                        urgency="low", timeout_ms=5000)
+        core.log.info("edited take sent: %d chars (heard %d)", len(edited), len(job["heard"]))
+        threading.Thread(target=self._edited_worker, args=(job, edited), daemon=True).start()
+
+    def _edited_worker(self, job, edited):
+        self._focus_back(job.get("wid"))
+        self.last_raw = edited
+        self._use_words(edited, job["secs"], job["ctx"], job["mode"], job["shots"], job["pictures"])
+
+    def _focus_back(self, wid):
+        """The window that was in front at the release gets the focus back
+        from the edit card. Worker thread."""
+        if core.IS_WINDOWS:
+            self.focus.restore()
+        elif wid and os.environ.get("XDG_SESSION_TYPE") != "wayland" and shutil.which("xdotool"):
+            try:
+                subprocess.run(["xdotool", "windowactivate", "--sync", str(wid)], capture_output=True, timeout=2)
+            except (OSError, subprocess.SubprocessError):
+                core.log.info("could not give the focus back to window %s", wid)
+        time.sleep(0.3)        # the window manager hands the focus over
 
     def _for_marked(self, mode) -> bool:
         """Can this place work on marked text without words? One for the
@@ -6377,6 +7060,9 @@ class MainWindow(QMainWindow):
         elif centre and pie.centre_writes(self.cfg):
             mode = pie.clean_entry(self.cfg)   # Settings > Circle > Centre: written text
         mode_name = (mode or {}).get("name", "")
+        if pie.is_spot(mode):
+            self._spot_words(raw, secs, ctx)
+            return
         if mode and (mode.get("id") in pie.ASK_IDS or pie.is_agent_mode(mode) or pie.is_webhook_mode(mode)):
             self._copy_address()
         if pie.is_webhook_mode(mode):
@@ -6593,6 +7279,15 @@ class MainWindow(QMainWindow):
     def on_transcribed(self, text, raw="", mode_name=""):
         if text:
             QTimer.singleShot(0, lambda t=text: self._count_for_star(t))   # after the text is on its way
+        spot, self._spot_target = self._spot_target, None
+        if spot is not None:
+            # Dictated in the Spot window: the words go in at its cursor.
+            spot.dictation_end(text)
+            if text:
+                self.last_text = text
+            self._answer_target = None
+            self.set_status("ready", tr("Ready"))
+            return
         target, self._answer_target = self._answer_target, None
         if text and target is not None and not target.gone:
             # Dictated into an answer window: the words go into its follow-up field,
@@ -6641,6 +7336,13 @@ class MainWindow(QMainWindow):
 
     def on_error(self, msg):
         self.set_status("error", tr("Error: {msg}", msg=msg[:80]))
+        if self._spot is not None and self._spot.live and not self._spot_take:
+            self._spot.finish(None)              # the words heard so far stay in the Spot window,
+            self._spot.take_failed(msg)          # with why no more came, where it was spoken
+        if self._spot_target is not None:
+            target, self._spot_target = self._spot_target, None
+            target.dictation_end("")
+            target.take_failed(msg)
         # The window is usually hidden in the tray, so the status label alone
         # means the dictation fails without anyone noticing.
         threading.Thread(target=core.notify, args=(msg[:200], "critical", 5000), daemon=True).start()

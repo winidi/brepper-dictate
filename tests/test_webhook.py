@@ -115,6 +115,25 @@ def test_an_address_that_is_down_or_wrong_says_so():
     assert webhook.valid_url(" https://n8n.example.org/webhook/abc ")
 
 
+def test_no_connection_in_time_is_unreachable_and_a_slow_flow_did_not_answer():
+    """A machine that is off takes no connection at all: that is "cannot be
+    reached", not "did not answer in time", which is for a flow that took the
+    words and is still at work when the time is up."""
+    import requests
+
+    class Failing:
+        def __init__(self, error):
+            self.error = error
+
+        def post(self, *args, **kwargs):
+            raise self.error
+
+    for error, said in ((requests.ConnectTimeout(), "cannot be reached"),
+                        (requests.ReadTimeout(), "did not answer in time")):
+        with pytest.raises(RuntimeError, match=f"^n8n.example.org {said}$"):
+            webhook.send("https://n8n.example.org/webhook/abc", webhook.payload("x"), http=Failing(error))
+
+
 def test_the_answer_window_client_sends_the_newest_question_with_its_session(hook):
     hook.answer('{"output": "Antwort"}', "application/json")
     info = wm.WMInfo(app_name="brave", window_title="Seite")

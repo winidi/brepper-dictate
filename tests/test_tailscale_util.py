@@ -8,26 +8,26 @@ import tailscale_util as ts
 STATUS_RUNNING = {
     "BackendState": "Running",
     "AuthURL": "",
-    "TailscaleIPs": ["100.86.123.74", "fd7a:115c:a1e0::2c3b:7b4b"],
-    "Self": {"HostName": "DESKTOP-0UE41SJ", "DNSName": "desktop-0ue41sj.tailf0bde1.ts.net.",
-             "UserID": 2711359032731756, "TailscaleIPs": ["100.86.123.74"]},
-    "MagicDNSSuffix": "tailf0bde1.ts.net",
-    "CurrentTailnet": {"Name": "anna@example.com", "MagicDNSSuffix": "tailf0bde1.ts.net", "MagicDNSEnabled": True},
-    "User": {"2711359032731756": {"ID": 2711359032731756, "LoginName": "anna@example.com", "DisplayName": "Anna"},
-             "7127144215578274": {"ID": 7127144215578274, "LoginName": "ben@example.com"}},
+    "TailscaleIPs": ["100.64.0.1", "fd7a:115c:a1e0::1"],
+    "Self": {"HostName": "DESKTOP-AB12CD3", "DNSName": "desktop-ab12cd3.example.ts.net.",
+             "UserID": 1000000000000001, "TailscaleIPs": ["100.64.0.1"]},
+    "MagicDNSSuffix": "example.ts.net",
+    "CurrentTailnet": {"Name": "anna@example.com", "MagicDNSSuffix": "example.ts.net", "MagicDNSEnabled": True},
+    "User": {"1000000000000001": {"ID": 1000000000000001, "LoginName": "anna@example.com", "DisplayName": "Anna"},
+             "1000000000000002": {"ID": 1000000000000002, "LoginName": "ben@example.com"}},
     "Health": [],
 }
 
 SERVE = {"TCP": {"8000": {"HTTP": True}, "9000": {"TCPForward": "127.0.0.1:22"}},
-         "Web": {"desktop-0ue41sj.tailf0bde1.ts.net:8000": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8000"}}}}}
+         "Web": {"desktop-ab12cd3.example.ts.net:8000": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8000"}}}}}
 
 
 def test_parse_status_ready():
     s = ts.parse_status(STATUS_RUNNING)
     assert s.ready and s.running and s.magic_dns
-    assert s.dns_name == "desktop-0ue41sj.tailf0bde1.ts.net"      # no trailing dot
+    assert s.dns_name == "desktop-ab12cd3.example.ts.net"      # no trailing dot
     assert s.login_name == "anna@example.com"                      # the user of Self, not another one
-    assert s.host_name == "DESKTOP-0UE41SJ"
+    assert s.host_name == "DESKTOP-AB12CD3"
 
 
 def test_parse_status_not_ready():

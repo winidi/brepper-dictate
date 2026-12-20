@@ -1061,6 +1061,9 @@ DE = {
     "Type keys": "Tasten tippen",
     "Space after": "Leerzeichen danach",
     "Out: the circle · Wheel: scroll · Esc: discard": "Raus: Kreis · Rad: blättern · Esc: verwerfen",
+    "Let go: edit the text · Esc: discard": "Loslassen: Text bearbeiten · Esc: verwerfen",
+    "Enter: send · Shift+Enter: new line · Esc: discard": "Enter: senden · Umschalt+Enter: neue Zeile · Esc: verwerfen",
+    "Learnt for next time: {pairs}": "Gemerkt für nächstes Mal: {pairs}",
     "While you speak: when the mouse rests, the text so far in place of the circle": "Beim Sprechen: ruht die Maus, steht statt des Kreises der Text bisher da",
     "With speech recognition on this computer. Leave the box with the mouse and the circle is back.": "Mit der Spracherkennung auf diesem Rechner. Fährst du mit der Maus aus dem Kasten, ist der Kreis wieder da.",
     "A space after each dictation, so the next one does not stick to its full stop.":
@@ -1078,8 +1081,8 @@ DE = {
         "Schickt den Text als Tastendrücke, einen je Zeichen. Lässt die Zwischenablage\n"
         "in Ruhe, aber langer Text braucht in manchen Terminals Sekunden.",
     "Pasting failed ({err})": "Einfügen fehlgeschlagen ({err})",
-    "The circle with Email, Short message and translations needs written text: switch it on in Settings > Written text. Until then the text arrives as spoken.":
-        "Der Kreis mit E-Mail, Kurznachricht und Übersetzungen braucht Schrifttext: Schalte ihn unter Einstellungen > Schrifttext ein. Bis dahin kommt der Text so, wie du ihn sprichst.",
+    "The circle with Email and translations needs written text: switch it on in Settings > Written text. Until then the text arrives as spoken.":
+        "Der Kreis mit E-Mail und Übersetzungen braucht Schrifttext: Schalte ihn unter Einstellungen > Schrifttext ein. Bis dahin kommt der Text so, wie du ihn sprichst.",
     "The text is on the clipboard: Cmd+V pastes it.": "Der Text liegt in der Zwischenablage: Cmd+V fügt ihn ein.",
     "The text is in the Brepper Dictate window.": "Der Text steht im Fenster von Brepper Dictate.",
     "macOS does not let Brepper Dictate type yet. Allow it under System Settings > Privacy & Security > Accessibility, then restart Brepper Dictate.":
@@ -1727,4 +1730,174 @@ DE = {
     "Away for now. It comes back, with the answer, when you go back to the page you asked on.":
         "Vorerst weg. Es kommt mit der Antwort wieder, sobald du zur Seite zurückgehst, auf der du gefragt hast.",
     "No thanks": "Nein danke",
+    # --- Brepper Trail: Spot window, sign-in, Brepper Online (spot_window.py, trail_client.py) ---
+    "Trail": "Trail",
+    "Account:": "Konto:",
+    "Post web pages with what you say about them into Trails on brepper.com: put \"Spot\" on the circle.":
+        "Webseiten mit dem, was du zu ihnen sagst, in Trails auf brepper.com posten: Leg „Spot“ in den Kreis.",
+    "Confirm in the browser that this computer may post. Waiting …":
+        "Bestätige im Browser, dass dieser Computer posten darf. Warte …",
+    "Sign out": "Abmelden",
+    "Signed in as @{handle}": "Angemeldet als @{handle}",
+    "Signed in as @{handle}.": "Angemeldet als @{handle}.",
+    "Signed in.": "Angemeldet.",
+    "Not signed in.": "Nicht angemeldet.",
+    "Brepper Online: not signed in — open Settings > Trail":
+        "Brepper Online: nicht angemeldet – öffne Einstellungen > Trail",
+    "Brepper's own speech recognition on brepper.com, for a computer without a local model. It uses your Trail "
+    "account.":
+        "Breppers eigene Spracherkennung auf brepper.com, für einen Computer ohne lokales Modell. Sie nutzt dein "
+        "Trail-Konto.",
+    "Brepper's own speech recognition on brepper.com, for now only for Spots: for everything else choose another "
+    "one here. It uses your Trail account.":
+        "Breppers eigene Spracherkennung auf brepper.com, vorerst nur für Spots: Für alles andere wähl hier eine "
+        "andere. Sie nutzt dein Trail-Konto.",
+    "Brepper Online is only for Spots for now. For everything else choose another speech recognition: "
+    "Settings > General > Speech recognition.":
+        "Brepper Online ist vorerst nur für Spots. Für alles andere wähl eine andere Spracherkennung: "
+        "Einstellungen > Allgemein > Spracherkennung.",
+    "Not signed in yet: sign in under Trail below first.": "Noch nicht angemeldet: Melde dich zuerst unten bei Trail an.",
+    "Brepper Online needs you signed in: Settings > Trail > Sign in.":
+        "Brepper Online braucht eine Anmeldung: Einstellungen > Trail > Anmelden.",
+    "Brepper Online: not signed in (any more). Sign in again in Settings > Trail.":
+        "Brepper Online: nicht (mehr) angemeldet. Melde dich unter Einstellungen > Trail neu an.",
+    "Brepper's speech server": "Breppers Sprachserver",
+    "Brepper Online is not available right now. Try again in a moment.":
+        "Brepper Online ist gerade nicht erreichbar. Versuch es gleich noch einmal.",
+    "Brepper Trail: the page in front and what you say about it open in the Spot window, ready to post into a "
+    "Trail. Click it while speaking and the window shows your words at once. Sign in under General > Trail.":
+        "Brepper Trail: Die Seite im Vordergrund und was du zu ihr sagst, öffnen sich im Spot-Fenster, bereit "
+        "zum Posten in einen Trail. Klickst du beim Sprechen darauf, zeigt das Fenster deine Worte sofort. "
+        "Anmelden unter Allgemein > Trail.",
+    "Click to correct the address": "Klicken, um die Adresse zu korrigieren",
+    "No address yet": "Noch keine Adresse",
+    "Posted": "Gepostet",
+    "Open the Spot": "Spot ansehen",
+    "Spot": "Spot",
+    "Close (the text is kept for the next Spot)": "Schließen (der Text bleibt für den nächsten Spot)",
+    "Sign in to post. You will find your Spots again and can share them. Free, no password; your text stays here.":
+        "Melde dich an, um zu posten. Deine Spots findest du dann wieder und kannst sie teilen. Kostenlos, kein "
+        "Passwort; dein Text bleibt hier.",
+    "Paste the page's address here": "Adresse der Seite hier einfügen",
+    "What do you think of this page? Hold the hotkey and say it.":
+        "Was denkst du über diese Seite? Halte die Taste und sag es.",
+    "How much of the text was spoken. Trail counts it again when posting.":
+        "Wie viel des Textes gesprochen wurde. Trail zählt beim Posten noch einmal nach.",
+    "Schrifttext": "Schrifttext",
+    "Smooths filler words and sentences, keeps your wording. Click again for the text before.":
+        "Glättet Füllwörter und Sätze, behält deine Worte. Noch einmal klicken für den Text davor.",
+    "Post": "Posten",
+    "Post into the Trail (Ctrl+Enter)": "In den Trail posten (Strg+Enter)",
+    "Listening …": "Ich höre zu …",
+    "Writing down …": "Wird aufgeschrieben …",
+    "Writing …": "Schreibe …",
+    "Posting …": "Poste …",
+    "Text before": "Text davor",
+    "My Spots": "Meine Spots",
+    # With a no-break space: on Spot's arc the "…" never goes on a line of its own.
+    "More\u00a0…": "Weitere\u00a0…",
+    "No topic": "Kein Thema",
+    "Topic: {name}": "Thema: {name}",
+    "Choose a Trail ▾": "Trail wählen ▾",
+    "{n} % spoken": "{n} % gesprochen",
+    "Your text from before is kept above.": "Dein Text von vorhin steht oben.",
+    "Add the page's address first.": "Füge zuerst die Adresse der Seite ein.",
+    "Say or write something about the page first.": "Sag oder schreib zuerst etwas zur Seite.",
+    "Choose a Trail first.": "Wähle zuerst einen Trail.",
+    "Throw this Spot away? Your changes to the text are lost.":
+        "Diesen Spot verwerfen? Deine Änderungen am Text gehen verloren.",
+    "Schrifttext is not available right now.": "Schrifttext gerade nicht verfügbar.",
+    "Something went wrong: {err}": "Etwas ist schiefgegangen: {err}",
+    "Signing in did not work: {err}": "Die Anmeldung hat nicht geklappt: {err}",
+    "Brepper is connected": "Brepper ist verbunden",
+    "This link is not for this Brepper": "Dieser Link ist nicht für dieses Brepper",
+    "You can close this tab and go back to Brepper.": "Du kannst diesen Tab schließen und zu Brepper zurückgehen.",
+    "Start signing in again from Brepper on this computer.": "Starte die Anmeldung noch einmal in Brepper auf diesem Rechner.",
+    "The sign-in expired. Start it again.": "Die Anmeldung ist abgelaufen. Starte sie neu.",
+    "Trail answered with an error ({status}).": "Trail hat mit einem Fehler geantwortet ({status}).",
+    "No connection to Brepper Trail. Check the internet connection and try again.":
+        "Keine Verbindung zu Brepper Trail. Prüfe die Internetverbindung und versuch es noch einmal.",
+    "Not signed in to Trail (any more). Sign in again in Settings > Trail.":
+        "Nicht (mehr) bei Trail angemeldet. Melde dich unter Einstellungen > Trail neu an.",
+    "Trail is not available right now. Try again in a moment.":
+        "Trail ist gerade nicht erreichbar. Versuch es gleich noch einmal.",
+    "Too many requests. Wait a moment and try again.": "Zu viele Anfragen. Warte kurz und versuch es noch einmal.",
+    "This address carries an access key and is not stored. Use the address without it.":
+        "Diese Adresse enthält einen Zugangsschlüssel und wird nicht gespeichert. Nimm die Adresse ohne ihn.",
+    "You may not post in this Trail.": "Du darfst in diesen Trail nicht posten.",
+    "Not found on Trail.": "Auf Trail nicht gefunden.",
+    "Trail did not accept that. Check the address and the text.":
+        "Trail hat das nicht angenommen. Prüfe Adresse und Text.",
+    "Trail gave an answer Brepper does not understand.": "Trail hat eine Antwort gegeben, die Brepper nicht versteht.",
+    # Spots on the page in front (page_watch.py)
+    "just now": "gerade eben",
+    "{n} min ago": "vor {n} Min.",
+    "{n} h ago": "vor {n} Std.",
+    "yesterday": "gestern",
+    "{n} days ago": "vor {n} Tagen",
+    "1 Spot": "1 Spot",
+    "{n} Spots": "{n} Spots",
+    "{name} and {n} more": "{name} und {n} weitere",
+    "Spots on this page": "Spots zu dieser Seite",
+    "Hide for this page": "Für diese Seite ausblenden",
+    "New Spot on this page": "Spot zu dieser Seite setzen",
+    "Spots: {title}": "Spots: {title}",
+    "Reply": "Antworten",
+    "Open in the browser": "Im Browser öffnen",
+    "Write a reply, or hold the hotkey and say it.": "Antwort schreiben, oder Hotkey halten und sprechen.",
+    "Ctrl+Enter sends": "Strg+Enter sendet",
+    "Show when the page in the browser has Spots": "Zeigen, wenn auf der Seite im Browser Spots liegen",
+    "Open them right away": "Gleich aufklappen",
+    "Spots on pages:": "Spots auf Seiten:",
+    "Spot is not on your circle yet.": "Spot liegt noch nicht in deinem Kreis.",
+    "Spot gets its place when you save.": "Spot bekommt seinen Platz, sobald du speicherst.",
+    "Put on the circle …": "In den Kreis legen …",
+    "Put Spot on the circle": "Spot in den Kreis legen",
+    "You are signed in to Trail.": "Du bist bei Trail angemeldet.",
+    # The menu path with no-break spaces: it does not wrap at its ">".
+    "Which place should Spot get? What is there now stays available under Settings\u00a0>\u00a0Circle.":
+        "Welchen Platz soll Spot bekommen? Was dort jetzt liegt, findest du weiter unter "
+        "Einstellungen\u00a0>\u00a0Kreis.",
+    "Put Spot here": "Spot hierhin legen",
+    # The places of the circle by where they sit (pie.PLACE_NAMES).
+    "Top": "Oben",
+    "Right": "Rechts",
+    "Bottom": "Unten",
+    "Left": "Links",
+    "Top right": "Oben rechts",
+    "Bottom right": "Unten rechts",
+    "Bottom left": "Unten links",
+    "Top left": "Oben links",
+    "Added as a reply": "Als Antwort angehängt",
+    "Post anyway": "Trotzdem posten",
+    "Probably private:": "Wahrscheinlich privat:",
+    "You can post it anyway, or take a link everyone can open.":
+        "Du kannst trotzdem posten, oder du nimmst einen Link, den alle öffnen können.",
+    "You can post it anyway.": "Du kannst trotzdem posten.",
+    "There is a Spot by {name} on this page in this Trail already. Your words go under it as a reply.":
+        "Zu dieser Seite gibt es in diesem Trail schon einen Spot von {name}. Dein Text kommt als Antwort darunter.",
+    "Brepper reads the address of the tab in front from the browser's own session file and compares it here, "
+    "on this computer. Only when the page is in one of your Trails does it ask Trail for its Spots.":
+        "Brepper liest die Adresse des Tabs vorne aus der Sitzungsdatei des Browsers und vergleicht sie hier auf "
+        "diesem Rechner. Nur wenn die Seite in einem deiner Trails liegt, fragt es Trail nach ihren Spots.",
+    # "Only my own models" (trail_own_models): nothing to the server's models.
+    "Only my own models": "Nur meine eigenen Modelle",
+    "Models:": "Modelle:",
+    "Brepper then sends neither recordings nor text to the server's models: Schrifttext is written only by your "
+    "own model, and no topic is suggested. The finished Spot still goes to Brepper Trail when you post it.":
+        "Brepper schickt dann weder Aufnahmen noch Text an die Modelle des Servers: Schrifttext schreibt nur dein "
+        "eigenes Modell, und ein Thema wird nicht vorgeschlagen. Der fertige Spot geht beim Posten weiter an "
+        "Brepper Trail.",
+    "Your written-text model is not ready right now, and you switched off the server's models "
+    "(Settings > General > Trail).":
+        "Dein Schrifttext-Modell ist gerade nicht bereit, und die Modelle des Servers hast du abgeschaltet "
+        "(Einstellungen > Allgemein > Trail).",
+    "Schrifttext needs a model of your own (Settings > Written text): you switched off the server's models "
+    "(Settings > General > Trail).":
+        "Schrifttext braucht ein eigenes Modell (Einstellungen > Schrifttext): Die Modelle des Servers hast "
+        "du abgeschaltet (Einstellungen > Allgemein > Trail).",
+    "Brepper Online is switched off by \"Only my own models\" (Settings > General > Trail). Choose another "
+    "speech recognition: Settings > General > Speech recognition.":
+        "Brepper Online ist durch „Nur meine eigenen Modelle“ abgeschaltet (Einstellungen > Allgemein > Trail). "
+        "Wähle eine andere Spracherkennung: Einstellungen > Allgemein > Spracherkennung.",
 }

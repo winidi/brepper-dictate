@@ -1,5 +1,6 @@
 """Test setup: the modules import pynput and sounddevice at load time, which
-want a display and PortAudio. Neither is needed for these tests."""
+want a display and PortAudio. Neither is needed for these tests. No test
+touches the real home folder or the network."""
 import os
 import sys
 import tempfile
@@ -13,6 +14,50 @@ _TEST_HOME = Path(tempfile.mkdtemp(prefix="dictate-tests-"))
 for _var in ("APPDATA", "LOCALAPPDATA"):
     os.environ[_var] = str(_TEST_HOME / _var)
 os.environ["HOME"] = os.environ["USERPROFILE"] = str(_TEST_HOME)
+
+
+def _loopback(host) -> bool:
+    import ipaddress
+    host = str(host or "").split("%")[0]
+    if host in ("", "localhost") or host.endswith(".localhost"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.is_loopback or ip.is_unspecified
+
+
+def _offline():
+    """No test leaves this computer: looking up a name or connecting anywhere
+    but loopback fails as offline does. A window signed in to Trail (the Spot
+    window, the settings signing out) asks the real server from a thread,
+    which may outlive its test: so for the whole run, not per test."""
+    import errno
+    import socket
+    real_lookup, real_connect, real_connect_ex = socket.getaddrinfo, socket.socket.connect, socket.socket.connect_ex
+
+    def lookup(host, *a, **kw):
+        if not _loopback(host.decode() if isinstance(host, bytes) else host):
+            raise socket.gaierror(socket.EAI_NONAME, f"offline in tests: {host}")
+        return real_lookup(host, *a, **kw)
+
+    def blocked(address):
+        return isinstance(address, tuple) and not _loopback(address[0])
+
+    def connect(self, address):
+        if blocked(address):
+            raise OSError(errno.ENETUNREACH, f"offline in tests: {address[0]}")
+        return real_connect(self, address)
+
+    def connect_ex(self, address):
+        return errno.ENETUNREACH if blocked(address) else real_connect_ex(self, address)
+    socket.getaddrinfo = lookup
+    socket.socket.connect = connect
+    socket.socket.connect_ex = connect_ex
+
+
+_offline()
 
 os.environ.setdefault("PYNPUT_BACKEND", "dummy")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -52,6 +97,14 @@ def _claude_reachable(monkeypatch):
     """No test reaches out to Claude's service to see whether it is online."""
     import claude_code
     monkeypatch.setattr(claude_code, "reachable", lambda timeout=3.0: True)
+
+
+@pytest.fixture(autouse=True)
+def _own_state(monkeypatch, tmp_path):
+    """What is read from core.STATE_DIR at each use (the Trails kept for the
+    circle) is each test's own: one test's Trails never show on another's circle."""
+    import core
+    monkeypatch.setattr(core, "STATE_DIR", tmp_path / "state")
 
 
 @pytest.fixture(autouse=True)

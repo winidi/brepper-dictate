@@ -83,6 +83,19 @@ PROVIDERS = {
         "is_local":      False,
         "url_field":     "server_url",   # base URL, editable in Settings
     },
+    "brepper_online": {
+        # Brepper's own speech server, for an account signed in under
+        # Settings > Trail (trail_client.py): the device token is the key.
+        "label":         "Brepper Online",
+        "url":           None,
+        "models_url":    None,
+        "key_field":     "trail_token",
+        "key_prefix":    "",
+        "default_model": "default",
+        "models":        [("Brepper's speech server", "default")],
+        "is_local":      False,
+        "trail":         True,
+    },
     "parakeet_local": {
         "label":         "Local (Parakeet, CPU offline)",
         "url":           None,
@@ -97,6 +110,19 @@ PROVIDERS = {
         "is_local":      True,
     },
 }
+
+# Brepper Online is not open for all dictation yet: until
+# then Trail's speech server takes a Spot's takes only (docs/trail-api.md),
+# Settings offers it to nobody new, and transcribe() refuses any other take
+# before it is sent. True opens it again.
+ONLINE_FOR_ALL = False
+
+
+class Refused(RuntimeError):
+    """The speech recognition said no to a take, and why: Brepper Online to a
+    take that is not for a Spot (before sending it), Trail at its limit for
+    the day. A sentence to show, not a failure to replay."""
+
 
 # A fresh install starts on the offline model: no key, no network, nothing
 # leaves the machine. DEFAULT_PROVIDER stays Groq for the fallbacks and for
@@ -241,6 +267,18 @@ DEFAULT_CONFIG = {
     "vocabulary":            "",
     "server_url":            "http://127.0.0.1:8000",  # Dictate server base URL (provider "dictate_server")
     "server_token":          "",   # token from `dictate-server add <name>` (or a Yorik API token)
+    # Brepper Trail (trail_client.py): the server, and this computer's device
+    # token from signing in under Settings > Trail (a secret, like the keys).
+    "trail_url":             "https://brepper.com",
+    "trail_token":           "",
+    "trail_handle":          "",   # shown as "Signed in as @handle"
+    "trail_last":            "",   # the slug of the Trail posted to last (the Spot window starts there)
+    "trail_page_spots":      True,   # a sign at the browser when the page in front has Spots (page_watch.py)
+    "trail_page_open":       False,  # open those Spots right away instead
+    # Nothing to the Trail server's models: no takes for Brepper Online, Schrifttext only with
+    # the own written-text model, no topic suggested. Drafts, previews and posts still go.
+    "trail_own_models":      False,
+    "trail_spot_offered":    False,  # signed in, "Put Spot on the circle" came once (then only Settings > Trail)
     # Optional polishing of the transcript through a local Gemma 4 model
     # (see polish.py). Off by default; nothing is downloaded until the user
     # asks for it in Settings.
@@ -259,6 +297,10 @@ DEFAULT_CONFIG = {
     "polish_profiles":       None,     # None -> polish.DEFAULT_PROFILES
     "polish_modes":          None,     # pie-menu modes; None -> pie.DEFAULT_MODES, [] -> no pie
     "pie_slots":             None,     # ids on the places of the circle (pie.slot_ids); None -> every mode
+    # Settings made new by a version that puts Spot on a circle nobody arranged
+    # (pie.default_slots). Set only where load_config finds no settings yet: an
+    # installation from before keeps the circle it had, arranged or not.
+    "circle_spot":           False,
     "pie_styles":            {},       # "Written text"'s style sample, by id (the modes keep theirs in the mode)
     "pie_instructions":      {},       # the user's own instructions for built-in entries (written text, Ask, languages), by id
     "pie_tiles":             [],       # tiles of the circle: {"name", "count", "slots"} each (pie.tiles_for)
@@ -297,6 +339,9 @@ DEFAULT_CONFIG = {
 
 def provider_url(cfg, p):
     """Endpoint URL for an HTTP provider; the Dictate server's comes from the config."""
+    if p.get("trail"):
+        import trail_client
+        return trail_client.transcription_url(cfg)
     if p.get("url_field"):
         base = (cfg.get(p["url_field"]) or "").strip().rstrip("/")
         if base:
@@ -354,6 +399,8 @@ def load_config():
                 shutil.copyfile(CONFIG_PATH, CONFIG_PATH.with_name("config.broken.json"))
             except OSError:
                 pass
+    else:
+        cfg["circle_spot"] = True       # a new installation: Spot on its circle (kept by every save from now on)
     return cfg
 
 
@@ -1087,11 +1134,16 @@ def start_live_take(cfg, read, on_text):
     return local_stt.LiveTake(read, rec, lambda text: on_text(apply_replacements(text, repl)))
 
 
-def transcribe(audio, cfg, app="", mode="", may_keep=True, live=None):
+def transcribe(audio, cfg, app="", mode="", may_keep=True, live=None, spot=False):
     """The words in audio. app and mode go to a Dictate server only with a
     dictation it may keep (store_consent.py); nothing else sends them.
     may_keep False (a question for a bot) never asks it to keep one.
-    live: the take's local_stt.LiveTake, which decoded most of it already."""
+    live: the take's local_stt.LiveTake, which decoded most of it already.
+    spot: the take is for a Spot: Brepper Online keeps its words as the
+    Spot's draft (trail_draft); any other take it refuses (Refused) while
+    it is for Spots only, and keeps nothing of it once it is open to all.
+    With "Only my own models" (trail_own_models) it refuses every take."""
+    _trail_draft.value = {}
     provider = cfg.get("provider", DEFAULT_PROVIDER)
     p = PROVIDERS.get(provider, PROVIDERS[DEFAULT_PROVIDER])
     terms, repl = parse_vocabulary(cfg.get("vocabulary"))
@@ -1117,14 +1169,23 @@ def transcribe(audio, cfg, app="", mode="", may_keep=True, live=None):
             text = local_stt.get_recognizer(num_threads=threads).transcribe(audio)
         return apply_replacements(text, repl)
     # HTTP providers
+    if p.get("trail") and cfg.get("trail_own_models"):
+        raise Refused(tr("Brepper Online is switched off by \"Only my own models\" (Settings > General > Trail). "
+                         "Choose another speech recognition: Settings > General > Speech recognition."))
+    if p.get("trail") and not spot and not ONLINE_FOR_ALL:
+        raise Refused(tr("Brepper Online is only for Spots for now. For everything else choose another speech "
+                         "recognition: Settings > General > Speech recognition."))
     key = cfg.get(p["key_field"], "")
     model = cfg.get("model") or p["default_model"]
     wav = to_wav_bytes(audio)
     files = {"file": ("audio.wav", wav, "audio/wav")}
     data = {"model": model, "response_format": "text"}
     prompt = whisper_prompt(terms)
-    if prompt:
+    # Brepper Online does nothing with it: the names and terms stay here.
+    if prompt and not p.get("trail"):
         data["prompt"] = prompt   # a Dictate server receives it too and ignores it (Parakeet has no prompt)
+    if p.get("trail") and spot:
+        data["draft"] = "1"
     if provider == "dictate_server":
         # The words as spoken: this app makes written text itself when the
         # circle asks for it. Left out, a workstation with written text on
@@ -1140,6 +1201,8 @@ def transcribe(audio, cfg, app="", mode="", may_keep=True, live=None):
                 data["app"] = app
             if mode:
                 data["mode"] = mode
+    if p.get("trail") and not key:
+        raise RuntimeError(tr("Brepper Online needs you signed in: Settings > Trail > Sign in."))
     headers = {"Authorization": f"Bearer {key}"}
     r = requests.post(provider_url(cfg, p), files=files, data=data, headers=headers, timeout=30)
     if provider == "dictate_server":
@@ -1147,8 +1210,46 @@ def transcribe(audio, cfg, app="", mode="", may_keep=True, live=None):
             store_consent.observe(cfg, r.headers.get(store_consent.HEADER))
         except Exception:
             log.exception("store request")
+    if p.get("trail") and r.status_code == 401:
+        raise RuntimeError(tr("Brepper Online: not signed in (any more). Sign in again in Settings > Trail."))
+    if p.get("trail") and r.status_code == 503:
+        raise RuntimeError(tr("Brepper Online is not available right now. Try again in a moment."))
+    code, said = _trail_says(r) if p.get("trail") and r.status_code >= 400 else ("", "")
+    if said:
+        # Trail's own sentence: its no to this take (not for a Spot, its limit
+        # for the day), or what went wrong (a take still running, too long).
+        raise (Refused if code in ("spots_only", "speech_limit") else RuntimeError)(said)
     r.raise_for_status()
-    return apply_replacements(r.text.strip(), repl)
+    text = r.text.strip()
+    if p.get("trail") and spot and r.headers.get("X-Trail-Draft"):
+        # The server kept these words as a draft (verified "% gesprochen"):
+        # the Spot made of them posts with its id (spot_window.py).
+        _trail_draft.value = {"id": r.headers["X-Trail-Draft"], "text": text}
+    return apply_replacements(text, repl)
+
+
+def _trail_says(r) -> tuple[str, str]:
+    """The code and the sentence of a Trail error answer ({"error", "message"}),
+    or ("", "")."""
+    try:
+        body = r.json()
+    except ValueError:
+        return "", ""
+    if not isinstance(body, dict):
+        return "", ""
+    return str(body.get("error") or ""), str(body.get("message") or "")
+
+
+# The draft Brepper Online kept of a take for a Spot: per thread, as each take
+# is transcribed and handed to the Spot window on a thread of its own, so a
+# Spot never gets another take's words.
+_trail_draft = threading.local()
+
+
+def trail_draft() -> dict:
+    """{"id", "text"} of the draft the last transcribe() on this thread asked
+    Brepper Online for, or {}."""
+    return getattr(_trail_draft, "value", {})
 
 
 # ---------------------------------------------------------------------------

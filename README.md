@@ -81,11 +81,19 @@ The [Android app](https://play.google.com/store/apps/details?id=com.brepper.dict
 
 Pairing is one QR code. The connection is end-to-end encrypted (WireGuard) and goes directly from phone to PC wherever it can, also over mobile data. The small service that introduces the two devices cannot read what you say. The built-in introduction service is free but comes without any guarantee; for daily or team use, run your own Headscale (a small server is enough, see [server-eu](server-eu/)) or use your own Tailscale network.
 
+## Brepper Trail (optional)
+
+A Trail is a group with a purpose. A Spot is a web page plus what you say about it. **Spot** sits on the circle of a new installation (on an older one, put it there under Settings → Circle): let go on it while a page is in front, and the page opens in a small window with your spoken thought: check the text, pick the Trail, post. With several Trails, Spot's arc on the circle offers each of them: let go on one to post there. The others in the Trail reply. See [brepper.com/trails](https://brepper.com/trails).
+
+To start, let go on Spot and press *Sign in* in its window, or go to Settings → General → Trail → *Sign in*. A page opens in your browser; sign in there with your email address, no password. Your text waits in the window meanwhile. Where Spot has no place on the circle yet, Brepper then offers one.
+
+**What leaves your computer.** Trail is a service we host (servers in Germany), and it needs an account: your email address. While you are signed in, the Spot window sends the page's address when it opens (for its title and picture, and to see whether the Trail has a Spot on it already), your words right after you speak (kept as a draft for an hour unless you post them), and your text when you post. Suggesting a topic sends your text to our language model; so does *Schrifttext*, unless written text is set up with a model of your own (Settings → Written text): then that one writes it, and ours only when yours is not ready or does not answer. With *Only my own models* (Settings → General → Trail) neither goes to our model: no topic is suggested, and *Schrifttext* uses only your own model. Trail gets no recording: a Spot's words are recognized like all your dictation, by the speech recognition you chose (on your computer, unless you added a cloud key). The sign that the page in front has Spots (Windows and X11) compares that page, on your computer, against a list of fingerprints of the pages in your Trails, and asks the server only when one matches. The [privacy policy](https://brepper.com/datenschutz/) has the details (in German for now). The Trail server is not open source for now; its code is not in this repository.
+
 ## Private by design
 
-- **Speech is recognized on your CPU.** German ([parakeet-primeline](https://huggingface.co/flozen1981/parakeet-primeline-onnx)) or 25 European languages ([Parakeet TDT v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)). Cloud transcription (Groq, OpenAI) is there only if you add a key.
+- **Speech is recognized on your CPU.** German ([parakeet-primeline](https://huggingface.co/flozen1981/parakeet-primeline-onnx)) or 25 European languages ([Parakeet TDT v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)). Cloud transcription is there only if you add a key (Groq, OpenAI).
 - **Writing help runs locally too**: a small Gemma 4 model via llama.cpp, downloaded only when you switch it on. Or point it at the Ollama or LM Studio you already run.
-- **No account, no telemetry.** The log records lengths and timings, never your text.
+- **Dictation needs no account and has no telemetry.** The log records lengths and timings, never your text. [Brepper Trail](#brepper-trail-optional) is optional and the only part that uses an account.
 - **Your agent, your choice**: a question goes to the agent URL you set, and nowhere else.
 - **Updates never install themselves.** Brepper tells you a new version exists. You click.
 

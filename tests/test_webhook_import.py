@@ -167,7 +167,7 @@ def test_looking_in_the_network_finds_the_server_by_what_it_answers():
 
 
 def test_the_one_new_webhook_on_the_clipboard_is_taken_and_nothing_else():
-    base = "http://192.168.0.223:8123/api/webhook/"
+    base = "http://192.168.1.20:8123/api/webhook/"
     item = wi.from_clipboard(f"{base}steckdose-{KEY}")
     assert item["url"] == f"{base}steckdose-{KEY}" and item["name"] == "Steckdose" and item["output"] == "quiet"
     assert wi.from_clipboard(f"Licht an: {base}-{KEY}")["name"] == "Licht an"

@@ -114,6 +114,8 @@ def window(app, monkeypatch, tmp_path):
     monkeypatch.setattr(core, "load_config", lambda: dict(cfg))
     monkeypatch.setattr(core, "save_config", lambda c: None)
     monkeypatch.setattr(gui, "_make_listener", lambda *a, **kw: FakeListener())
+    # The watch of the page in front would ask the real Trail server (tests/test_page_watch.py has its own).
+    monkeypatch.setattr(gui.MainWindow, "_start_page_watch", lambda self: None)
     # The tests move the pointer by mouse counts; the real pointer is a test of its own.
     monkeypatch.setattr(gui.pie, "follows_pointer", lambda: False)
     # The tests press and let go in no time: no press counts as a tap here,
@@ -124,7 +126,7 @@ def window(app, monkeypatch, tmp_path):
     monkeypatch.setattr(core, "type_text", lambda text, app="", method="paste": typed.append(text))
     transcribed = []
 
-    def fake_transcribe(audio, c):
+    def fake_transcribe(audio, c, **kw):
         transcribed.append(len(audio))
         return "Hallo Welt, das ist ein Test."
     monkeypatch.setattr(core, "transcribe", fake_transcribe)
@@ -498,6 +500,7 @@ def test_every_ui_string_has_a_german_translation():
     root = Path(gui.__file__).parent
     missing = []
     for name in ("gui.py", "core.py", "polish.py", "history.py", "pie.py", "bot.py", "answer.py", "updater.py",
+                 "spot_window.py", "trail_client.py",
                  "claude_code.py", "person_bot.py", "store_consent.py", "phone_dialog.py", "welcome.py",
                  "skills.py", "skills_dialog.py", "webhook.py", "webhook_import.py", "webhook_dialog.py"):
         for n in ast.walk(ast.parse((root / name).read_text(encoding="utf-8"))):
@@ -3398,7 +3401,7 @@ def test_resting_on_a_tile_opens_its_circle_and_leaving_it_brings_the_circle_bac
     assert window._pie_modes[0]["id"] == "tile:Mail"
     where["pos"] = QPoint(c.x(), c.y() - 120)                        # once more ...
     window._pie_tick()
-    window._tile_since -= gui.pie.TILE_DWELL
+    window._tile_since -= gui.pie.TILE_DWELL + 0.1
     window._pie_tick()
     t = QPoint(window._pie.centre)
     where["pos"] = QPoint(t.x(), t.y() - 120)                        # ... onto Email in the tile
@@ -4085,7 +4088,7 @@ def test_a_webhook_copied_becomes_an_entry_by_letting_go_on_an_empty_place_and_s
     import pie
     notes = []
     monkeypatch.setattr(gui.core, "notify", lambda text, *a, **kw: notes.append(text))
-    base = "http://192.168.0.223:8123/api/webhook/"
+    base = "http://192.168.1.20:8123/api/webhook/"
     window.cfg.update(polish_enabled=True, pie_count=4, pie_slots=["builtin:clean", "", "tile:Smart Home", ""],
                       polish_modes=[{"name": "Haus", "instructions": "", "target": "webhook", "output": "quiet",
                                      "webhook": HOOK}],
@@ -4483,6 +4486,59 @@ def test_a_click_while_the_card_shows_picks_no_place_unseen(window, app, monkeyp
     assert window._pie_lock is None
 
 
+def test_a_click_into_the_card_opens_the_words_to_edit_and_learns_the_corrected_ones(window, app, monkeypatch):
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    where, live, got = _circle_with_live_text(window, monkeypatch)
+    monkeypatch.setattr(core, "transcribe", lambda audio, c, **kw: "Ich teste gerade Rapper auf Linux.")
+    notes = []
+    monkeypatch.setattr(core, "notify", lambda msg, **kw: notes.append(msg))
+    monkeypatch.setattr(window, "_active_wid", lambda: 4711)
+    back = []
+    monkeypatch.setattr(window, "_focus_back", lambda wid: back.append(wid))
+    window.cfg["vocabulary"] = "Parakeet"
+    window._on_live_text("Ich teste gerade Rapper")
+    rest(window)
+    assert window._live_card.isVisible()
+    window.on_click()                                             # into the card
+    assert window._edit_take and window._live_card.edit
+    window.on_release()
+    assert wait_for(lambda: window._edit_card is not None and window._edit_card.isVisible(), app)
+    card = window._edit_card
+    assert card.edit.toPlainText() == "Ich teste gerade Rapper auf Linux." and window.typed == []
+    assert not window._live_card.edit                             # the next take's card starts plain
+    card.edit.setPlainText("Ich teste gerade Brepper auf Linux.")
+    QTest.keyClick(card.edit, Qt.Key.Key_Return)
+    assert not card.isVisible()
+    assert wait_for(lambda: window.typed, app)
+    assert "Brepper" in window.typed[0] and "Rapper" not in window.typed[0] and back == [4711]
+    assert window.cfg["vocabulary"].splitlines() == ["Parakeet", "Rapper -> Brepper"]
+    assert notes == ["Learnt for next time: Rapper → Brepper"]
+
+
+def test_escape_in_the_edit_card_throws_the_words_away(window, app, monkeypatch):
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    where, live, got = _circle_with_live_text(window, monkeypatch)
+    window._on_live_text("Schon etwas gesagt.")
+    rest(window)
+    window.on_click()
+    window.on_release()
+    assert wait_for(lambda: window._edit_card is not None and window._edit_card.isVisible(), app)
+    QTest.keyClick(window._edit_card.edit, Qt.Key.Key_Escape)
+    app.processEvents()
+    assert not window._edit_card.isVisible() and window._editing is None and window.typed == []
+
+
+def test_without_a_click_into_the_card_the_words_go_out_as_ever(window, app, monkeypatch):
+    where, live, got = _circle_with_live_text(window, monkeypatch)
+    window._on_live_text("Schon etwas gesagt.")
+    rest(window)
+    window.on_release()
+    assert wait_for(lambda: window.typed, app)
+    assert window._edit_card is None
+
+
 def test_resting_before_any_text_shows_the_card_as_soon_as_text_comes(window, app, monkeypatch):
     where, live, got = _circle_with_live_text(window, monkeypatch)
     rest(window)
@@ -4565,7 +4621,7 @@ def test_the_card_shows_in_a_tiles_circle_and_the_release_takes_its_entry(window
     c = QPoint(window._pie.centre)
     where["pos"] = QPoint(c.x(), c.y() - 120)                             # onto the tile at 12 o'clock
     window._pie_tick()
-    window._tile_since -= gui.pie.TILE_DWELL
+    window._tile_since -= gui.pie.TILE_DWELL + 0.1
     window._pie_tick()
     assert window._tile is not None
     window._on_live_text("Bitte an alle.")
