@@ -23,6 +23,10 @@ import threading
 import time
 from pathlib import Path
 
+# onnxruntime (it runs the speech models) counts its use for Microsoft, some builds over the network. Off for every copy of
+# it in this program; it only looks at this before it is loaded for the first time.
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
+
 FROZEN = bool(getattr(sys, "frozen", False))
 # Bundled read-only files (the test sentence, the version) live in the
 # PyInstaller folder when frozen, next to this file otherwise.
@@ -34,7 +38,7 @@ EXPECTED_WORDS = {"termin", "donnerstag", "angebot", "prüfen"}   # what testsat
 # lazily (the server, the model download). Missing one here means the
 # PyInstaller spec lost it.
 REQUIRED_MODULES = [
-    "numpy", "requests", "sounddevice", "soundfile", "sherpa_onnx", "huggingface_hub",
+    "numpy", "requests", "sounddevice", "soundfile", "sherpa_onnx",
     "pynput.keyboard", "pynput.mouse", "PyQt6.QtCore", "PyQt6.QtGui", "PyQt6.QtWidgets",
     "fastapi", "uvicorn", "multipart", "qrcode",
     "server", "server.app", "server.pool", "server.tokens", "server.usage", "server.__main__",
@@ -49,9 +53,10 @@ def app_modules():
     listed = RESOURCE_DIR / "dictate_modules.txt"
     if listed.exists():
         return [m for m in listed.read_text(encoding="utf-8").split() if m]
-    platform_only = {"winclip": sys.platform == "win32", "evdev_listener": sys.platform.startswith("linux")}
+    platform_only = {"winclip": sys.platform == "win32", "evdev_listener": sys.platform.startswith("linux"),
+                     "x11_hand": sys.platform.startswith("linux")}
     return sorted(p.stem for p in RESOURCE_DIR.glob("*.py")
-                  if p.stem not in ("dictate_main", "dictate") and platform_only.get(p.stem, True))
+                  if p.stem not in ("dictate_main", "dictate", "dexter_bridge") and platform_only.get(p.stem, True))
 
 
 def version():

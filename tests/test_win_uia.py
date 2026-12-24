@@ -21,7 +21,7 @@ FIELD = (
     "e.setSelection(10, 6)\n"
     "for _ in range(20): a.processEvents(); time.sleep(0.05)\n"
     "ctypes.windll.user32.SetForegroundWindow(int(e.winId()))\n"
-    "print(int(e.winId()), flush=True)\n"
+    "import os; print(int(e.winId()), os.getpid(), flush=True)\n"
     "for _ in range(300): a.processEvents(); time.sleep(0.05)\n")
 
 
@@ -37,7 +37,8 @@ def test_the_marked_text_of_another_programs_field(read_only):
     proc = subprocess.Popen([sys.executable, "-c", FIELD, "ro" if read_only else "rw"], stdout=subprocess.PIPE,
                             text=True, env={**os.environ, "QT_QPA_PLATFORM": "windows"})
     try:
-        hwnd = int(proc.stdout.readline())
+        # The python of a venv is a launcher on Windows: the window belongs to a process of its own.
+        hwnd, pid = map(int, proc.stdout.readline().split())
         # Without the focus (a CI desktop may refuse to hand it over) the
         # selection is read from the field itself: the same COM calls.
         com = win_uia._Com(time.monotonic() + 5)
@@ -57,10 +58,10 @@ def test_the_marked_text_of_another_programs_field(read_only):
         finally:
             com.close()
         if _foreground() == hwnd:
-            found = win_uia.lookup(hwnd, proc.pid, want_url=False, deadline=3)
+            found = win_uia.lookup(hwnd, pid, want_url=False, deadline=3)
             assert found["marked"] == "marked" and found["editable"] is (not read_only)
             # Another program in front: its marked text is not taken.
-            assert win_uia.lookup(hwnd, proc.pid + 1, want_url=False, deadline=3)["marked"] == ""
+            assert win_uia.lookup(hwnd, pid + 1, want_url=False, deadline=3)["marked"] == ""
     finally:
         proc.kill()
 

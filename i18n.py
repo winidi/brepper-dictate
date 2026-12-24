@@ -11,6 +11,10 @@ import locale
 import os
 import sys
 
+import i18n_assist
+import i18n_mail
+import i18n_setup
+
 LANGUAGES = [("auto", "System"), ("en", "English"), ("de", "Deutsch")]
 
 _lang = "en"
@@ -102,8 +106,8 @@ DE = {
         "OpenAI-Key: <a href='https://platform.openai.com/api-keys'>platform.openai.com/api-keys</a>.",
     "Get a free Groq API key at <a href='https://console.groq.com'>console.groq.com</a>.":
         "Einen kostenlosen Groq-API-Key gibt es auf <a href='https://console.groq.com'>console.groq.com</a>.",
-    "sherpa-onnx not installed — run: pip install sherpa-onnx huggingface_hub":
-        "sherpa-onnx ist nicht installiert — ausführen: pip install sherpa-onnx huggingface_hub",
+    "sherpa-onnx not installed — run: pip install sherpa-onnx":
+        "sherpa-onnx ist nicht installiert — ausführen: pip install sherpa-onnx",
     "Download model (~{mb} MB)": "Modell herunterladen (~{mb} MB)",
     "Installed and ready.": "Installiert und bereit.",
     "Re-download model": "Modell erneut herunterladen",
@@ -459,8 +463,8 @@ DE = {
         "Claude Code in „Frag deinen Bot“: dein eigenes Claude Code, mit deiner Claude-Anmeldung",
     "A second bot next to the one above, for when you want it: Brepper starts the program\nclaude on this computer for each question, with your own login (Pro, Max). It gets\nthe same window context, web search, and the tools in {file}.\nIt shows in \"Ask your bot\" in the circle.":
         "Ein zweiter Bot neben dem oben, wenn du ihn willst: Brepper startet für jede Frage das\nProgramm claude auf diesem PC, mit deiner eigenen Anmeldung (Pro, Max). Es bekommt\ndenselben Fensterinhalt, die Websuche und die Werkzeuge aus {file}.\nEs erscheint im Kreis unter „Frag deinen Bot“.",
-    "Use my own Claude setup: my connectors (e.g. Gmail), skills and settings":
-        "Mein eigenes Claude nutzen: meine Verbindungen (z. B. Gmail), Skills und Einstellungen",
+    "Use my own Claude setup (connectors, skills, settings)":
+        "Mein eigenes Claude nutzen (Verbindungen, Skills, Einstellungen)",
     "Claude then brings what you set up for it: the connectors you added at claude.ai\n(Gmail, Calendar, Drive …), your own MCP servers and skills. So \"answer this email\"\ncan draft the answer. It answers a little slower, as it has more to read.\nEach tool asks once in the answer window (Allow once / Always allow). It still\ncannot change files or run programs on this computer.":
         "Claude bringt dann mit, was du dafür eingerichtet hast: die Verbindungen aus claude.ai\n(Gmail, Kalender, Drive …), deine eigenen MCP-Server und Skills. So kann „antworte auf\ndiese Mail“ die Antwort entwerfen. Es antwortet etwas langsamer, weil es mehr zu lesen hat.\nJedes Werkzeug fragt einmal im Antwortfenster (Einmal erlauben / Immer erlauben).\nDateien ändern oder Programme starten kann es auf diesem PC weiterhin nicht.",
     "Forget the tools allowed for good ({n})": "Dauerhaft erlaubte Werkzeuge vergessen ({n})",
@@ -723,8 +727,8 @@ DE = {
     "The download does not match its signature. Nothing was installed.":
         "Der Download passt nicht zur Signatur. Es wurde nichts installiert.",
     "Installing the update failed: {why}": "Die Installation des Updates ist fehlgeschlagen: {why}",
-    "Send the window with the question (program, title, browser address, marked text)":
-        "Fenster mit der Frage senden (Programm, Titel, Browser-Adresse, markierter Text)",
+    "Send the window with it (program, title, address, marked text)":
+        "Das Fenster mitschicken (Programm, Titel, Adresse, markierter Text)",
     "Insert": "Einfügen",
     "Closes this window and inserts the answer where the cursor was.":
         "Schließt dieses Fenster und fügt die Antwort dort ein, wo der Cursor war.",
@@ -1042,9 +1046,7 @@ DE = {
     "Downloading model (~{mb} MB, one-time) ...": "Lade Modell herunter (~{mb} MB, einmalig) ...",
     "Model downloaded.": "Modell heruntergeladen.",
     "Unpacking {asset} ...": "Entpacke {asset} ...",
-    "{label}: connection lost, resuming ...": "{label}: Verbindung verloren, setze fort ...",
     "{file}: starting ...": "{file}: startet ...",
-    "not enough disk space: {need} MB needed, {free} MB free": "zu wenig Speicherplatz: {need} MB nötig, {free} MB frei",
     "No OpenAI-compatible server at {url}: {err}": "Kein OpenAI-kompatibler Server unter {url}: {err}",
     "Server is up but has no model '{model}'. It offers: {names}": "Server läuft, hat aber kein Modell '{model}'. Er bietet: {names}",
     "Server is up. Models: {names}": "Server läuft. Modelle: {names}",
@@ -1061,6 +1063,9 @@ DE = {
     "Type keys": "Tasten tippen",
     "Space after": "Leerzeichen danach",
     "Out: the circle · Wheel: scroll · Esc: discard": "Raus: Kreis · Rad: blättern · Esc: verwerfen",
+    "Let go: edit the text · Esc: discard": "Loslassen: Text bearbeiten · Esc: verwerfen",
+    "Enter: send · Shift+Enter: new line · Esc: discard": "Enter: senden · Umschalt+Enter: neue Zeile · Esc: verwerfen",
+    "Learnt for next time: {pairs}": "Gemerkt für nächstes Mal: {pairs}",
     "While you speak: when the mouse rests, the text so far in place of the circle": "Beim Sprechen: ruht die Maus, steht statt des Kreises der Text bisher da",
     "With speech recognition on this computer. Leave the box with the mouse and the circle is back.": "Mit der Spracherkennung auf diesem Rechner. Fährst du mit der Maus aus dem Kasten, ist der Kreis wieder da.",
     "A space after each dictation, so the next one does not stick to its full stop.":
@@ -1078,8 +1083,8 @@ DE = {
         "Schickt den Text als Tastendrücke, einen je Zeichen. Lässt die Zwischenablage\n"
         "in Ruhe, aber langer Text braucht in manchen Terminals Sekunden.",
     "Pasting failed ({err})": "Einfügen fehlgeschlagen ({err})",
-    "The circle with Email, Short message and translations needs written text: switch it on in Settings > Written text. Until then the text arrives as spoken.":
-        "Der Kreis mit E-Mail, Kurznachricht und Übersetzungen braucht Schrifttext: Schalte ihn unter Einstellungen > Schrifttext ein. Bis dahin kommt der Text so, wie du ihn sprichst.",
+    "The circle with Email and translations needs written text: switch it on in Settings > Written text. Until then the text arrives as spoken.":
+        "Der Kreis mit E-Mail und Übersetzungen braucht Schrifttext: Schalte ihn unter Einstellungen > Schrifttext ein. Bis dahin kommt der Text so, wie du ihn sprichst.",
     "The text is on the clipboard: Cmd+V pastes it.": "Der Text liegt in der Zwischenablage: Cmd+V fügt ihn ein.",
     "The text is in the Brepper Dictate window.": "Der Text steht im Fenster von Brepper Dictate.",
     "macOS does not let Brepper Dictate type yet. Allow it under System Settings > Privacy & Security > Accessibility, then restart Brepper Dictate.":
@@ -1154,6 +1159,7 @@ DE = {
     "Off — store nothing (deletes the history)": "Aus — nichts speichern (löscht den Verlauf)",
     "Keep everything": "Alles behalten",
     "{n} days": "{n} Tage",
+    "1 day": "1 Tag",
     "Conversations": "Gespräche",
     "Conversations with the bot": "Gespräche mit dem Bot",
     "Question": "Frage",
@@ -1601,7 +1607,6 @@ DE = {
         "ändern.",
 
     # --- Answer window: follow-ups ------------------------------------------------
-    "Follow-up question: type or dictate, Enter sends": "Folgefrage: tippen oder diktieren, Enter sendet",
     "Send": "Senden",
     "Step {n} · {step}": "Schritt {n} · {step}",
     "Drag to make the window bigger or smaller.": "Ziehen, um das Fenster größer oder kleiner zu machen.",
@@ -1727,4 +1732,258 @@ DE = {
     "Away for now. It comes back, with the answer, when you go back to the page you asked on.":
         "Vorerst weg. Es kommt mit der Antwort wieder, sobald du zur Seite zurückgehst, auf der du gefragt hast.",
     "No thanks": "Nein danke",
+    # --- Brepper Trail: Spot window, sign-in, Brepper Online (spot_window.py, trail_client.py) ---
+    "Trail": "Trail",
+    "Account:": "Konto:",
+    "Post web pages with what you say about them into Trails on brepper.com: put \"Spot\" on the circle.":
+        "Webseiten mit dem, was du zu ihnen sagst, in Trails auf brepper.com posten: Leg „Spot“ in den Kreis.",
+    "Confirm in the browser that this computer may post. Waiting …":
+        "Bestätige im Browser, dass dieser Computer posten darf. Warte …",
+    "Sign out": "Abmelden",
+    "Signed in as @{handle}": "Angemeldet als @{handle}",
+    "Signed in as @{handle}.": "Angemeldet als @{handle}.",
+    "Signed in.": "Angemeldet.",
+    "Not signed in.": "Nicht angemeldet.",
+    "Brepper Online: not signed in — open Settings > Trail":
+        "Brepper Online: nicht angemeldet – öffne Einstellungen > Trail",
+    "Brepper's own speech recognition on brepper.com, for a computer without a local model. It uses your Trail "
+    "account.":
+        "Breppers eigene Spracherkennung auf brepper.com, für einen Computer ohne lokales Modell. Sie nutzt dein "
+        "Trail-Konto.",
+    "Brepper's own speech recognition on brepper.com, for now only for Spots: for everything else choose another "
+    "one here. It uses your Trail account.":
+        "Breppers eigene Spracherkennung auf brepper.com, vorerst nur für Spots: Für alles andere wähl hier eine "
+        "andere. Sie nutzt dein Trail-Konto.",
+    "Brepper Online is only for Spots for now. For everything else choose another speech recognition: "
+    "Settings > General > Speech recognition.":
+        "Brepper Online ist vorerst nur für Spots. Für alles andere wähl eine andere Spracherkennung: "
+        "Einstellungen > Allgemein > Spracherkennung.",
+    "Not signed in yet: sign in under Trail below first.": "Noch nicht angemeldet: Melde dich zuerst unten bei Trail an.",
+    "Brepper Online needs you signed in: Settings > Trail > Sign in.":
+        "Brepper Online braucht eine Anmeldung: Einstellungen > Trail > Anmelden.",
+    "Brepper Online: not signed in (any more). Sign in again in Settings > Trail.":
+        "Brepper Online: nicht (mehr) angemeldet. Melde dich unter Einstellungen > Trail neu an.",
+    "Brepper's speech server": "Breppers Sprachserver",
+    "Brepper Online is not available right now. Try again in a moment.":
+        "Brepper Online ist gerade nicht erreichbar. Versuch es gleich noch einmal.",
+    "Brepper Trail: the page in front and what you say about it open in the Spot window, ready to post into a "
+    "Trail. Click it while speaking and the window shows your words at once. Sign in under General > Trail.":
+        "Brepper Trail: Die Seite im Vordergrund und was du zu ihr sagst, öffnen sich im Spot-Fenster, bereit "
+        "zum Posten in einen Trail. Klickst du beim Sprechen darauf, zeigt das Fenster deine Worte sofort. "
+        "Anmelden unter Allgemein > Trail.",
+    "Click to correct the address": "Klicken, um die Adresse zu korrigieren",
+    "No address yet": "Noch keine Adresse",
+    "Posted": "Gepostet",
+    "Open the Spot": "Spot ansehen",
+    "Spot": "Spot",
+    "Close (the text is kept for the next Spot)": "Schließen (der Text bleibt für den nächsten Spot)",
+    "Sign in to post. You will find your Spots again and can share them. Free, no password; your text stays here.":
+        "Melde dich an, um zu posten. Deine Spots findest du dann wieder und kannst sie teilen. Kostenlos, kein "
+        "Passwort; dein Text bleibt hier.",
+    "Paste the page's address here": "Adresse der Seite hier einfügen",
+    "What do you think of this page? Hold the hotkey and say it.":
+        "Was denkst du über diese Seite? Halte die Taste und sag es.",
+    "How much of the text was spoken. Trail counts it again when posting.":
+        "Wie viel des Textes gesprochen wurde. Trail zählt beim Posten noch einmal nach.",
+    "Schrifttext": "Schrifttext",
+    "Smooths filler words and sentences, keeps your wording. Click again for the text before.":
+        "Glättet Füllwörter und Sätze, behält deine Worte. Noch einmal klicken für den Text davor.",
+    "Post": "Posten",
+    "Post into the Trail (Ctrl+Enter)": "In den Trail posten (Strg+Enter)",
+    "Listening …": "Ich höre zu …",
+    "Writing down …": "Wird aufgeschrieben …",
+    "Writing …": "Schreibe …",
+    "Posting …": "Poste …",
+    "Text before": "Text davor",
+    "My Spots": "Meine Spots",
+    # With a no-break space: on Spot's arc the "…" never goes on a line of its own.
+    "More\u00a0…": "Weitere\u00a0…",
+    "No topic": "Kein Thema",
+    "Topic: {name}": "Thema: {name}",
+    "Choose a Trail ▾": "Trail wählen ▾",
+    "{n} % spoken": "{n} % gesprochen",
+    "Your text from before is kept above.": "Dein Text von vorhin steht oben.",
+    "Add the page's address first.": "Füge zuerst die Adresse der Seite ein.",
+    "Say or write something about the page first.": "Sag oder schreib zuerst etwas zur Seite.",
+    "Choose a Trail first.": "Wähle zuerst einen Trail.",
+    "Throw this Spot away? Your changes to the text are lost.":
+        "Diesen Spot verwerfen? Deine Änderungen am Text gehen verloren.",
+    "Schrifttext is not available right now.": "Schrifttext gerade nicht verfügbar.",
+    "Something went wrong: {err}": "Etwas ist schiefgegangen: {err}",
+    "Signing in did not work: {err}": "Die Anmeldung hat nicht geklappt: {err}",
+    "Brepper is connected": "Brepper ist verbunden",
+    "This link is not for this Brepper": "Dieser Link ist nicht für dieses Brepper",
+    "You can close this tab and go back to Brepper.": "Du kannst diesen Tab schließen und zu Brepper zurückgehen.",
+    "Start signing in again from Brepper on this computer.": "Starte die Anmeldung noch einmal in Brepper auf diesem Rechner.",
+    "The sign-in expired. Start it again.": "Die Anmeldung ist abgelaufen. Starte sie neu.",
+    "Trail answered with an error ({status}).": "Trail hat mit einem Fehler geantwortet ({status}).",
+    "No connection to Brepper Trail. Check the internet connection and try again.":
+        "Keine Verbindung zu Brepper Trail. Prüfe die Internetverbindung und versuch es noch einmal.",
+    "Not signed in to Trail (any more). Sign in again in Settings > Trail.":
+        "Nicht (mehr) bei Trail angemeldet. Melde dich unter Einstellungen > Trail neu an.",
+    "Trail is not available right now. Try again in a moment.":
+        "Trail ist gerade nicht erreichbar. Versuch es gleich noch einmal.",
+    "Too many requests. Wait a moment and try again.": "Zu viele Anfragen. Warte kurz und versuch es noch einmal.",
+    "This address carries an access key and is not stored. Use the address without it.":
+        "Diese Adresse enthält einen Zugangsschlüssel und wird nicht gespeichert. Nimm die Adresse ohne ihn.",
+    "You may not post in this Trail.": "Du darfst in diesen Trail nicht posten.",
+    "Not found on Trail.": "Auf Trail nicht gefunden.",
+    "Trail did not accept that. Check the address and the text.":
+        "Trail hat das nicht angenommen. Prüfe Adresse und Text.",
+    "Trail gave an answer Brepper does not understand.": "Trail hat eine Antwort gegeben, die Brepper nicht versteht.",
+    # Spots on the page in front (page_watch.py)
+    "just now": "gerade eben",
+    "{n} min ago": "vor {n} Min.",
+    "{n} h ago": "vor {n} Std.",
+    "yesterday": "gestern",
+    "{n} days ago": "vor {n} Tagen",
+    "1 Spot": "1 Spot",
+    "{n} Spots": "{n} Spots",
+    "{name} and {n} more": "{name} und {n} weitere",
+    "Spots on this page": "Spots zu dieser Seite",
+    "Hide for this page": "Für diese Seite ausblenden",
+    "New Spot on this page": "Spot zu dieser Seite setzen",
+    "Spots: {title}": "Spots: {title}",
+    "Reply": "Antworten",
+    "Open in the browser": "Im Browser öffnen",
+    "Write a reply, or hold the hotkey and say it.": "Antwort schreiben, oder Hotkey halten und sprechen.",
+    "Ctrl+Enter sends": "Strg+Enter sendet",
+    "Show when the page in the browser has Spots": "Zeigen, wenn auf der Seite im Browser Spots liegen",
+    "Open them right away": "Gleich aufklappen",
+    "Spots on pages:": "Spots auf Seiten:",
+    "Spot is not on your circle yet.": "Spot liegt noch nicht in deinem Kreis.",
+    "Spot gets its place when you save.": "Spot bekommt seinen Platz, sobald du speicherst.",
+    "Put on the circle …": "In den Kreis legen …",
+    "You are signed in to Trail.": "Du bist bei Trail angemeldet.",
+    # The places of the circle by where they sit (pie.PLACE_NAMES).
+    "Top": "Oben",
+    "Right": "Rechts",
+    "Bottom": "Unten",
+    "Left": "Links",
+    "Top right": "Oben rechts",
+    "Bottom right": "Unten rechts",
+    "Bottom left": "Unten links",
+    "Top left": "Oben links",
+    "Added as a reply": "Als Antwort angehängt",
+    "Post anyway": "Trotzdem posten",
+    "Probably private:": "Wahrscheinlich privat:",
+    "You can post it anyway, or take a link everyone can open.":
+        "Du kannst trotzdem posten, oder du nimmst einen Link, den alle öffnen können.",
+    "You can post it anyway.": "Du kannst trotzdem posten.",
+    "There is a Spot by {name} on this page in this Trail already. Your words go under it as a reply.":
+        "Zu dieser Seite gibt es in diesem Trail schon einen Spot von {name}. Dein Text kommt als Antwort darunter.",
+    "Brepper reads the address of the tab in front from the browser's own session file and compares it here, "
+    "on this computer. Only when the page is in one of your Trails does it ask Trail for its Spots.":
+        "Brepper liest die Adresse des Tabs vorne aus der Sitzungsdatei des Browsers und vergleicht sie hier auf "
+        "diesem Rechner. Nur wenn die Seite in einem deiner Trails liegt, fragt es Trail nach ihren Spots.",
+    # "Only my own models" (trail_own_models): nothing to the server's models.
+    "Only my own models": "Nur meine eigenen Modelle",
+    "Models:": "Modelle:",
+    "Brepper then sends neither recordings nor text to the server's models: Schrifttext is written only by your "
+    "own model, and no topic is suggested. The finished Spot still goes to Brepper Trail when you post it.":
+        "Brepper schickt dann weder Aufnahmen noch Text an die Modelle des Servers: Schrifttext schreibt nur dein "
+        "eigenes Modell, und ein Thema wird nicht vorgeschlagen. Der fertige Spot geht beim Posten weiter an "
+        "Brepper Trail.",
+    "Your written-text model is not ready right now, and you switched off the server's models "
+    "(Settings > General > Trail).":
+        "Dein Schrifttext-Modell ist gerade nicht bereit, und die Modelle des Servers hast du abgeschaltet "
+        "(Einstellungen > Allgemein > Trail).",
+    "Schrifttext needs a model of your own (Settings > Written text): you switched off the server's models "
+    "(Settings > General > Trail).":
+        "Schrifttext braucht ein eigenes Modell (Einstellungen > Schrifttext): Die Modelle des Servers hast "
+        "du abgeschaltet (Einstellungen > Allgemein > Trail).",
+    "Brepper Online is switched off by \"Only my own models\" (Settings > General > Trail). Choose another "
+    "speech recognition: Settings > General > Speech recognition.":
+        "Brepper Online ist durch „Nur meine eigenen Modelle“ abgeschaltet (Einstellungen > Allgemein > Trail). "
+        "Wähle eine andere Spracherkennung: Einstellungen > Allgemein > Spracherkennung.",
+    # "Do it" (doer.py, prototype)
+    "Do it": "Mach es",
+    "Does what you say on the screen: a model that sees it picks each step and finds where to click. It asks "
+    "before sending or deleting. Press the hotkey or move the mouse to stop it. Prototype, Linux with X11 and Windows.":
+        "Macht, was du sagst, auf dem Bildschirm: Ein Modell, das ihn sieht, wählt jeden Schritt und findet, wohin "
+        "geklickt wird. Vor Senden oder Löschen fragt es nach. Hotkey drücken oder Maus bewegen hält es an. "
+        "Prototyp, Linux mit X11 und Windows.",
+    "Do it works on Linux with X11 and on Windows for now.": "„Mach es“ geht vorerst unter Linux mit X11 und unter Windows.",
+    "Do it is off (Settings > Do it).": "„Mach es“ ist aus (Einstellungen > Mach es).",
+    "Use Do it": "„Mach es“ benutzen",
+    "Tested with Qwen4-35B-A3B. Other models were too slow for it.":
+        "Getestet mit Qwen4-35B-A3B. Andere Modelle waren dafür zu langsam.",
+    "Do it is on and a planner is set.": "„Mach es“ ist an, und ein Planer ist eingestellt.",
+    "Hold a key, say a task, let go: Brepper does it in the window you were in. Windows, experimental. It needs a model that sees pictures (e.g. Qwen on a local server): it plans each step and finds where to click.":
+        "Taste halten, Aufgabe sagen, loslassen: Brepper erledigt sie in dem Fenster, in dem du warst. Windows, im Versuch. Es braucht ein Modell, das Bilder sieht (z. B. Qwen auf einem lokalen Server): Es plant jeden Schritt und findet, wohin geklickt wird.",
+    "Do it needs Dexter's Python (setting do_dexter_python).":
+        "„Mach es“ braucht Dexters Python (Einstellung do_dexter_python).",
+    "Do it needs a model that sees pictures (written-text server or do_planner_url).":
+        "„Mach es“ braucht ein Modell, das Bilder sieht (Server für geschriebenen Text oder do_planner_url).",
+    "Do it is still at work in this window.": "„Mach es“ arbeitet in diesem Fenster noch.",
+    "Payment details: please enter them yourself.": "Zahlungsdaten: Bitte gib sie selbst ein.",
+    "The last click to buy or pay: please make it yourself.": "Den letzten Klick zum Kaufen oder Bezahlen machst du bitte selbst.",
+    "Check": "Prüfen",
+    "Choose...": "Auswählen …",
+    "Dexter": "Dexter",
+    "Dexter (optional)": "Dexter (optional)",
+    "Ask your bot for facts about you it fills in (name, address, email, phone)":
+        "Deinen Bot nach Angaben über dich fragen, die es einträgt (Name, Anschrift, E-Mail, Telefon)",
+    "Hold a key, say a task, let go: Brepper does it in the window you were in. Linux with X11, experimental. It needs a model that sees pictures (e.g. Qwen on a local server): it plans each step and finds where to click. Dexter-1 is optional.":
+        "Taste halten, Aufgabe sagen, loslassen: Brepper erledigt sie in dem Fenster, in dem du warst. Linux mit X11, im Versuch. Es braucht ein Modell, das Bilder sieht (z. B. Qwen auf einem lokalen Server): Es plant jeden Schritt und findet, wohin geklickt wird. Dexter-1 ist optional.",
+    "Dexter's Python": "Dexters Python",
+    "Dexter's Python and a planner are set.": "Dexters Python und ein planendes Modell sind eingetragen.",
+    "Dexter's Python has what the bridge needs.": "Dexters Python hat alles, was die Brücke braucht.",
+    "Dexter's Python lacks vla_client, mss, python-xlib or Pillow.": "Dexters Python fehlt vla_client, mss, python-xlib oder Pillow.",
+    "Dexter's server": "Dexters Server",
+    "Dexter's server answers at {url}.": "Dexters Server antwortet unter {url}.",
+    "Dexter's server does not answer at {url}.": "Dexters Server antwortet nicht unter {url}.",
+    "Dexter's server is not running; Brepper starts it at the first task.": "Dexters Server läuft nicht; Brepper startet ihn bei der ersten Aufgabe.",
+    "Do it moves your mouse and types for you, in the window you were in, until the task is done. It does not ask before a click. Press the key again or the hotkey to stop it; while you move the mouse it waits. It stops by itself at a login, a password or a payment and leaves that to you. Experimental: watch it work.": "„Mach es“ bewegt deine Maus und tippt für dich, in dem Fenster, in dem du warst, bis die Aufgabe erledigt ist. Vor einem Klick fragt es nicht. Drück die Taste noch einmal oder den Hotkey, dann hält es an; solange du die Maus bewegst, wartet es. Bei Anmeldung, Passwort oder Zahlung hört es von selbst auf und überlässt das dir. Experimentell: schau ihm zu.",
+    "Find": "Suchen",
+    "Graphics card": "Grafikkarte",
+    "Hold a key, say a task, let go: Brepper does it in the window you were in. Linux with X11, experimental. It needs Dexter-1 (moves the mouse, about 3 GB on the graphics card) and a model that sees pictures to plan the steps (e.g. Qwen on a local server).": "Taste halten, Aufgabe sagen, loslassen: Brepper erledigt sie in dem Fenster, in dem du warst. Linux mit X11, experimentell. Es braucht Dexter-1 (bewegt die Maus, etwa 3 GB auf der Grafikkarte) und ein Modell, das Bilder sieht und die Schritte plant (z. B. Qwen auf einem lokalen Server).",
+    "Keep each task's screens and steps (for finding faults)": "Bildschirme und Schritte jeder Aufgabe aufheben (zur Fehlersuche)",
+    "In the browser": "Im Browser",
+    "Browser extension": "Browser-Erweiterung",
+    "for exact clicks on web pages": "für genaue Klicks auf Webseiten",
+    "Connected: in the browser, Do it clicks the page's buttons and fields exactly.":
+        "Verbunden: Im Browser klickt Mach es die Knöpfe und Felder der Seite genau.",
+    "Not connected. Without it Do it goes by the picture alone, also in the browser.":
+        "Nicht verbunden. Ohne sie richtet sich Mach es auch im Browser nur nach dem Bild.",
+    "Open the extension's folder": "Ordner der Erweiterung öffnen",
+    "In Chrome or Brave: open chrome://extensions, switch on Developer mode, Load unpacked, choose this folder ({folder}). It talks only to Brepper on this computer.":
+        "In Chrome oder Brave: chrome://extensions öffnen, Entwicklermodus einschalten, „Entpackte Erweiterung laden“, diesen Ordner wählen ({folder}). Sie spricht nur mit Brepper auf diesem Computer.",
+    "Drawing": "Zeichne",
+    "Key": "Schlüssel",
+    "Key to hold": "Taste zum Halten",
+    "Mouse side button": "Maus-Seitentaste",
+    "No Dexter found. Install it as the guide says: {url}": "Kein Dexter gefunden. Installiere ihn nach der Anleitung: {url}",
+    "Not now": "Jetzt nicht",
+    "OpenAI-compatible, sees pictures": "OpenAI-kompatibel, sieht Bilder",
+    "Pause": "Pause",
+    "Planner: {model} at {url}": "Planer: {model} unter {url}",
+    "Right Alt / AltGr": "Alt rechts / AltGr",
+    "Right Ctrl": "Strg rechts",
+    "Scroll Lock": "Rollen",
+    "Start it when a task comes, stop it after 10 minutes without one": "Bei einer Aufgabe starten, nach 10 Minuten ohne Aufgabe beenden",
+    "Starting Dexter": "Dexter startet",
+    "The model that plans": "Das Modell, das plant",
+    "Turn on": "Einschalten",
+    "Turn on Do it?": "„Mach es“ einschalten?",
+    "Using it": "Benutzen",
+    "empty: the written-text server, else the bot's": "leer: der Server für geschriebenen Text, sonst der des Bots",
+    "hold, speak, let go; again: stop": "halten, sprechen, loslassen; nochmal: anhalten",
+    "in Dexter's server folder": "in Dexters Server-Ordner",
+    "torch device, e.g. cuda:0": "torch-Gerät, z. B. cuda:0",
+    "Do it · click to copy": "Mach es · klicken zum Kopieren",
+    "Copied. Click again to close.": "Kopiert. Nochmal klicken zum Schließen.",
+    "Stopping...": "Halte an...",
+    "Doing: {step}": "Mache: {step}",
+    "Done: {what}": "Erledigt: {what}",
+    "Done.": "Erledigt.",
+    "Could not do it: {why}": "Ging nicht: {why}",
+    "Could not do it.": "Ging nicht.",
+    "Stopped.": "Angehalten.",
+    "Stopped after {steps} steps without getting there.": "Nach {steps} Schritten ohne Ergebnis angehalten.",
+    "Stopped: \"{step}\" did not work again and again.": "Angehalten: „{step}“ hat immer wieder nicht geklappt.",
+    "Do it failed: {err}": "„Mach es“ ging schief: {err}",
 }
+DE.update(i18n_assist.DE)
+DE.update(i18n_mail.DE)
+DE.update(i18n_setup.DE)

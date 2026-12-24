@@ -3,7 +3,7 @@
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <policyconfig>
   <vendor>Dictate</vendor>
-  <vendor_url>https://github.com/winidi/dictate</vendor_url>
+  <vendor_url>https://github.com/winidi/brepper-dictate</vendor_url>
   <action id="com.github.winidi.dictate.input-group">
     <description>Allow Dictate to read the keyboard hotkey</description>
     <description xml:lang="de">Dictate das Lesen der Diktiertaste erlauben</description>

@@ -45,21 +45,45 @@ def kind_of(data: bytes) -> str:
     return ""
 
 
+_PDFIUM = threading.Lock()                   # pdfium does one thing at a time
+
+
+def pdf_text(data: bytes, most: int = 200000) -> str:
+    """The words of a PDF, page by page, up to `most` letters; "" for one
+    made of pictures."""
+    import pypdfium2 as pdfium
+    with _PDFIUM:
+        doc = pdfium.PdfDocument(data)
+        try:
+            out, size, words = [], 0, False
+            for i in range(len(doc)):
+                page = doc[i].get_textpage().get_text_range().replace("\r\n", "\n").replace("\ufffe", "").strip()
+                words = words or bool(page)
+                out.append(f"[Page {i + 1}]\n{page}")
+                size += len(out[-1])
+                if size >= most:
+                    break
+            return "\n\n".join(out)[:most] if words else ""
+        finally:
+            doc.close()
+
+
 def pdf_pages(data: bytes, width_px: int, limit: int = MAX_PAGES):
     """The PDF's first `limit` pages drawn width_px wide, and the page count."""
     import pypdfium2 as pdfium
-    doc = pdfium.PdfDocument(data)
-    try:
-        pages = []
-        for i in range(min(len(doc), limit)):
-            page = doc[i]
-            scale = width_px / max(page.get_width(), 1)
-            bmp = page.render(scale=scale, rev_byteorder=True)   # RGB, not BGR
-            img = QImage(bytes(bmp.buffer), bmp.width, bmp.height, bmp.stride, QImage.Format.Format_RGB888)
-            pages.append(img.copy())                              # own the pixels; bmp goes away
-        return pages, len(doc)
-    finally:
-        doc.close()
+    with _PDFIUM:
+        doc = pdfium.PdfDocument(data)
+        try:
+            pages = []
+            for i in range(min(len(doc), limit)):
+                page = doc[i]
+                scale = width_px / max(page.get_width(), 1)
+                bmp = page.render(scale=scale, rev_byteorder=True)   # RGB, not BGR
+                img = QImage(bytes(bmp.buffer), bmp.width, bmp.height, bmp.stride, QImage.Format.Format_RGB888)
+                pages.append(img.copy())                              # own the pixels; bmp goes away
+            return pages, len(doc)
+        finally:
+            doc.close()
 
 
 class _Loader(QObject):

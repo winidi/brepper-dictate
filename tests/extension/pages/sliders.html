@@ -1,0 +1,15 @@
+<!doctype html><html lang="de"><meta charset="utf-8"><title>Regler</title>
+<style>body{font:15px sans-serif;margin:30px}.l{margin:22px 0;width:460px}.track{position:relative;height:6px;background:#ccc;border-radius:3px;margin-top:14px}.knob{position:absolute;top:-7px;width:20px;height:20px;margin-left:-10px;border-radius:50%;background:#2563eb}</style>
+<!-- the browser's own slider, one for the arrow keys, one for the mouse alone, one that stops at every fifth, one that does nothing -->
+<div class="l"><label for="r">Helligkeit</label> <output id="ro">40</output><br><input id="r" type="range" min="0" max="100" value="40" style="width:100%"></div>
+<div class="l"><label for="p">Preis bis</label> <output id="po">500</output><br><input id="p" type="range" min="0" max="2000" step="50" value="500" style="width:100%"></div>
+<div class="l">Kontrast <output id="ko"></output><div class="track"><div class="knob" id="k" role="slider" tabindex="0" aria-label="Kontrast" aria-valuemin="0" aria-valuemax="100"></div></div></div>
+<div class="l">Lautheit <output id="mo"></output><div class="track" id="mt"><div class="knob" id="m" role="slider" tabindex="0" aria-label="Lautheit" aria-valuemin="0" aria-valuemax="10"></div></div></div>
+<div class="l">Wärme <output id="wo"></output><div class="track"><div class="knob" id="w" role="slider" tabindex="0" aria-label="Wärme" aria-valuemin="0" aria-valuemax="100" aria-valuenow="20"></div></div></div>
+<script>
+const $=(i)=>document.getElementById(i);window.S={r:40,p:500,k:50,m:3};const tell=()=>fetch('/state',{method:'POST',body:JSON.stringify(window.S)}).catch(()=>{});
+$('r').addEventListener('input',(e)=>{S.r=+e.target.value;$('ro').textContent=S.r;tell()});$('p').addEventListener('change',(e)=>{S.p=+e.target.value;$('po').textContent=S.p;tell()});
+const put=(id,out,v,of)=>{S[id]=v;$(id).style.left=v/of*100+'%';$(id).setAttribute('aria-valuenow',v);$(out).textContent=v;tell()};put('k','ko',50,100);put('m','mo',3,10);$('w').style.left='20%';$('wo').textContent=20;
+$('k').addEventListener('keydown',(e)=>{const d={ArrowRight:1,ArrowUp:1,ArrowLeft:-1,ArrowDown:-1,PageUp:10,PageDown:-10}[e.key];if(d)put('k','ko',Math.max(0,Math.min(100,S.k+d)),100)});
+$('m').addEventListener('pointerdown',()=>{const mv=(e)=>{const r=$('mt').getBoundingClientRect();put('m','mo',Math.max(0,Math.min(10,Math.round((e.clientX-r.left)/r.width*10))),10)};document.addEventListener('pointermove',mv);document.addEventListener('pointerup',()=>document.removeEventListener('pointermove',mv),{once:true})});
+</script></html>

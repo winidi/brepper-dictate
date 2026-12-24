@@ -7,7 +7,6 @@ numpy
 requests
 sherpa-onnx==2.0.1   # same pin as requirements.txt
 soundfile
-huggingface_hub
 # core.py imports pynput for the hotkey tables; with no display it switches
 # itself to pynput's dummy backend, so the package is enough.
 pynput

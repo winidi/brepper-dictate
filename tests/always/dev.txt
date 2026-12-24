@@ -1,0 +1,794 @@
+@ alone de - quiet
+> mild | Öffne mal den Rechner.
+
+@ alone de web quiet
+> mild | Kannst du mal bitte ein Stück runterscrollen?
+
+@ alone de - quiet
+> mild | Mach mir mal eben Spotify auf.
+
+@ alone de - music
+> mild | Mach mal ein bisschen leiser.
+
+@ alone de - music
+> mild | Nächstes Lied bitte.
+
+@ alone de - music
+> mild | Die Musik kurz anhalten.
+
+@ alone de web quiet
+> heavy | Den Tab kannst du zumachen.
+
+@ alone de - quiet
+> mild | Wie spät ist es eigentlich?
+
+@ alone de - quiet
+> mild | Zeig mir mal die Fotos.
+
+@ alone de web quiet
+> mild | Geh nochmal eine Seite zurück.
+
+@ alone de - quiet
+> mild | Geh mal auf YouTube und such nach Hefezopf backen.
+
+@ alone de mail quiet
+> heavy | Schreib der Frau Neumann, dass ich am Montag nicht kann.
+
+@ alone de mail quiet
+> mild | Such mir mal die Mail von der Krankenkasse raus.
+
+@ alone de web quiet
+> mild | Fass mir das hier mal kurz zusammen.
+
+@ alone de web quiet
+> mild | Klick mal auf Weiter.
+
+@ alone de web quiet
+> heavy | Leg das in den Warenkorb.
+
+@ alone de - quiet
+> mild | Was ist die Hauptstadt von Kanada?
+
+@ alone de - quiet
+> mild | Wie wird das Wetter am Wochenende?
+
+@ alone de - quiet
+> mild | Wo hab ich denn neulich das mit den Rentenpunkten gelesen?
+
+@ alone de - quiet
+> heavy | Merk dir, dass der Schornsteinfeger am zwölften kommt.
+
+@ alone de doc quiet
+> heavy | Speicher das bitte.
+
+@ alone de doc quiet
+> heavy | Mach die Überschrift größer.
+
+@ alone de - quiet
+> mild | Ich möchte bitte die Einstellungen öffnen.
+
+@ alone de - quiet
+> mild | Mach das Fenster groß.
+
+@ alone de - quiet
+> mild | Word und Excel nebeneinander.
+
+@ alone de - quiet
+> mild | Zeig mir den Ordner Downloads.
+
+@ alone de - quiet
+> mild | Öffne die Rechnung vom Dezember.
+
+@ alone de - quiet
+> mild | Mach mal ein Bildschirmfoto.
+
+@ alone de web quiet
+> mild | Mach das mal ein bisschen größer, ich kann das nicht lesen.
+
+@ alone de web quiet
+> mild | Such auf Amazon nach einer Leselampe zum Klemmen.
+
+@ alone de - quiet
+> mild | Google mal, wann die Post am Samstag zumacht.
+
+@ alone de - quiet
+> mild | Wie viel sind siebzehn mal vierundzwanzig?
+
+@ alone de - quiet
+> heavy | Sperr den Bildschirm.
+
+@ alone de - quiet
+> mild | Starte Firefox.
+
+@ alone de web quiet
+> mild | Neuer Tab.
+
+@ alone de web quiet
+> mild | Wechsel mal in den anderen Tab.
+
+@ alone de - quiet
+> mild | Den Kalender bitte.
+
+@ alone de - quiet
+> heavy | Trag mir für Freitag um zehn den Friseur ein.
+
+@ alone de chat quiet
+> heavy | Schreib dem Markus auf WhatsApp, ich bin gleich da.
+
+@ alone de mail quiet
+> heavy | Lösch diese Mail.
+
+@ alone de mail quiet
+> heavy | Antworte ihm, dass das so in Ordnung geht.
+
+@ alone de - quiet
+> mild | Kannst du mir sagen, wie man Rhabarberkuchen macht?
+
+@ alone de web quiet
+> mild | Lad die Seite nochmal neu.
+
+@ alone de web quiet
+> mild | Ganz nach unten bitte.
+
+@ alone de web quiet
+> mild | Weiter runter.
+
+@ alone de player speech
+> mild | Pause.
+
+@ alone de player speech
+> mild | Mach mal lauter, ich hör nix.
+
+@ alone de player speech
+> mild | Vollbild.
+
+@ alone de - quiet
+> mild | Wo ist denn hier der Knopf zum Drucken?
+
+@ alone de doc quiet
+> heavy | Ersetz überall Müller durch Möller.
+
+@ alone de doc quiet
+> heavy | Mach das nochmal rückgängig.
+
+@ alone de - quiet
+> heavy | Mach alle Fenster zu.
+
+@ alone de web quiet
+> mild | Sortier das mal nach dem Preis.
+
+@ alone de web quiet
+> mild | Was steht da zu den Versandkosten?
+
+@ alone de web quiet
+> mild | Übersetz mir die Seite mal ins Deutsche.
+
+@ alone de - quiet
+> mild | Such mir einen Zug von Kassel nach Bremen für morgen Vormittag.
+
+@ alone de - quiet
+> mild | Such mal im Internet nach einem Klempner in der Nähe.
+
+@ alone de - quiet
+> heavy | Erinner mich um drei an die Tabletten.
+
+@ alone de - quiet
+> heavy | Mach mal eine Notiz, Druckerpatronen bestellen.
+
+@ alone de - quiet
+> mild | So, jetzt mach mal bitte die … die Mails auf.
+
+@ alone de - quiet
+> mild | Ähm, öffne mal den, äh, den Editor.
+
+@ alone de web quiet
+> mild | Zeig mir mal die Bilder dazu.
+
+@ alone de - quiet
+> mild | Ton aus.
+
+@ alone de - quiet
+> mild | Welcher Tag ist heute?
+
+@ alone de - quiet
+> mild | Wie viel Akku hab ich noch?
+
+@ alone de - quiet
+> heavy | Benenn die Datei um in Urlaub zweitausendsechsundzwanzig.
+
+@ alone de - quiet
+> heavy | Verschieb das in den Ordner Steuer.
+
+@ alone de web quiet
+> heavy | Mach den Browser zu.
+
+@ alone de web quiet
+> heavy | Mach ein Lesezeichen von der Seite.
+
+@ alone de - quiet
+> mild | Ich brauch mal den Taschenrechner.
+
+@ alone de - quiet
+> mild | Hol mir mal das Fenster mit der Einkaufsliste nach vorne.
+
+@ alone de - quiet
+> mild | Was heißt eigentlich Quittung auf Englisch?
+
+@ alone de web quiet
+> mild | Such hier mal nach dem Wort Kündigung.
+
+@ alone de web quiet
+> mild | Geh mal zum zweiten Ergebnis.
+
+@ alone en - quiet
+> mild | Open the calculator, please.
+
+@ alone en web quiet
+> mild | Scroll down a bit.
+
+@ alone en web quiet
+> heavy | Close this tab.
+
+@ alone en - music
+> mild | Turn the music down a little.
+
+@ alone en - quiet
+> mild | What's the capital of Australia?
+
+@ alone en - quiet
+> mild | Could you open my downloads folder?
+
+@ alone en mail quiet
+> heavy | Reply to Susan that Tuesday is fine.
+
+@ alone en web quiet
+> mild | Go back to the last page.
+
+@ alone en web quiet
+> mild | Search YouTube for how to fix a leaking tap.
+
+@ alone en web quiet
+> mild | Summarize this article for me.
+
+@ alone en - quiet
+> mild | What time is it?
+
+@ alone en - quiet
+> heavy | Make a note to call the plumber.
+
+@ alone en - quiet
+> mild | Take a screenshot.
+
+@ alone en web quiet
+> mild | Click on the second link.
+
+@ alone en - quiet
+> mild | I need the calendar.
+
+@ alone en - quiet
+> heavy | Lock the screen.
+
+@ alone en doc quiet
+> heavy | Make the title bold.
+
+@ alone en - quiet
+> mild | What's the weather like tomorrow?
+
+@ alone en - quiet
+> mild | Put Word and Chrome side by side.
+
+@ alone en web quiet
+> mild | Can you make the text bigger?
+
+@ alone en - quiet
+> mild | Where did I read about that heat pump?
+
+@ alone en player speech
+> mild | Pause the video.
+
+@ alone en - quiet
+> mild | Um, open the, uh, the settings.
+
+@ alone en mail quiet
+> heavy | Delete that email.
+
+@ alone en - quiet
+> mild | Look up when the library closes today.
+
+@ table de - quiet
+A | Hast du schon die Spülmaschine ausgeräumt?
+B | Nee, mach ich gleich nach dem Essen.
+A | Gib mir mal bitte die Butter rüber.
+C | Papa, kann ich noch Kartoffeln haben?
+B | Nimm dir, sind genug da.
+A | Wer fährt eigentlich morgen die Kleine zum Turnen?
+B | Ich kann nicht, ich hab um vier den Termin beim Steuerberater.
+A | Dann mach ich das halt wieder.
+> mild | Öffne mal den Kalender.
+A | Siehste, um vier steht da Turnen.
+
+@ table de web quiet
+A | Und, was hat der Arzt gesagt?
+B | Ich soll mehr trinken und das in zwei Wochen nochmal anschauen lassen.
+A | Mach mal das Fenster zu, es zieht.
+B | Mach du doch, du sitzt näher dran.
+A | Wie spät ist es?
+B | Kurz nach sieben.
+A | Mach mal leiser, ich versteh ja mein eigenes Wort nicht.
+C | Ist doch gar nicht laut.
+A | Doch, mach das jetzt leiser.
+
+@ table de - music
+A | Was ist denn das für ein Lied?
+B | Keine Ahnung, irgendwas von früher.
+> mild | Mach mal lauter.
+A | Ach, das haben wir damals auf der Hochzeit von Klaus gehört.
+> mild | Nochmal von vorne.
+B | Der Klaus, der ist ja jetzt auch schon in Rente.
+
+@ table de - quiet
+A | Wann kommen denn deine Eltern am Sonntag?
+B | So gegen drei, zum Kaffee.
+A | Dann back ich einen Kuchen.
+B | Such doch mal das Rezept von der Oma raus.
+A | Das liegt in der Schublade, glaub ich.
+B | Welche Schublade?
+A | Na, die unter dem Herd.
+> mild | Such mal nach einem Rezept für Käsekuchen ohne Boden.
+B | Ohne Boden? Das ist doch kein Kuchen.
+
+@ table de - quiet
+A | Hast du die Rechnung vom Elektriker gesehen?
+B | Die liegt auf dem Schreibtisch.
+A | Da liegt gar nichts.
+B | Dann guck mal unter der Zeitung.
+A | Ach, hier. Zweihundertachtzig Euro, das ist ja unverschämt.
+B | Schreib dem doch mal eine Mail.
+A | Mach ich morgen.
+B | Dann mach's aber auch wirklich.
+
+@ table de web quiet
+A | Wollen wir im Sommer wieder an die Nordsee?
+B | Lieber mal in die Berge.
+A | Was kostet denn da so eine Wohnung?
+B | Weiß ich nicht, guck mal nach.
+> mild | Zeig mir mal Ferienwohnungen in Garmisch.
+A | Die sind ja schön.
+> mild | Scroll mal weiter.
+A | Hundertvierzig die Nacht, das geht ja noch.
+B | Und mit Hund?
+> heavy | Mach den Tab wieder zu.
+A | Dann doch Nordsee.
+
+@ table de - quiet
+A | Kannst du das mal googeln, wie der Schauspieler heißt?
+B | Welcher denn?
+A | Na, der mit dem Bart, aus dem Film mit dem Schiff.
+B | Meinst du den Dings, den aus Hamburg?
+A | Ja genau, sag doch mal.
+B | Ich komm auch nicht drauf.
+A | Wie hieß denn der Film nochmal?
+
+@ table de mail quiet
+A | Du, die Schule hat geschrieben, wegen dem Ausflug.
+B | Lies mal vor.
+A | Bitte geben Sie Ihrem Kind ein Lunchpaket und eine Regenjacke mit.
+B | Wann ist das?
+A | Am Donnerstag schon.
+> heavy | Schreib zurück, dass Lena mitkommt.
+B | Hat sie überhaupt noch eine Regenjacke, die passt?
+
+@ phone de - quiet
+A | Ja, hallo Jürgen, ich bin's.
+A | Mach mal den Rechner auf und schick mir die Datei.
+A | Nee, die andere, die vom letzten Quartal.
+A | Genau, öffne die mal und guck in die dritte Spalte.
+A | Was steht da?
+A | Okay, dann speicher das mal unter einem anderen Namen.
+A | Und dann schickst du mir das einfach per Mail.
+A | Super, danke dir, bis später.
+
+@ phone de - quiet
+A | Mama, hör zu, du musst jetzt unten links auf das Windows-Zeichen klicken.
+A | Nein, mit der linken Maustaste.
+A | So, und jetzt gibst du Einstellungen ein.
+A | Siehst du da ein Zahnrad?
+A | Klick da mal drauf.
+A | Dann geh auf Netzwerk und Internet.
+A | Mach das Fenster mal wieder zu und fang nochmal von vorne an.
+A | Nein, nicht den ganzen Computer ausmachen.
+
+@ phone de mail quiet
+A | Guten Tag, Keller mein Name, ich rufe wegen der Heizung an.
+A | Die springt seit gestern nicht mehr an.
+A | Können Sie da jemanden vorbeischicken?
+A | Geht das auch noch diese Woche?
+A | Mittwoch um neun ist gut.
+A | Schicken Sie mir bitte noch eine Bestätigung per Mail.
+A | Meine Adresse haben Sie ja noch.
+A | Vielen Dank, auf Wiederhören.
+
+@ phone de doc quiet
+A | Hast du die Präsentation schon offen?
+B | Moment, ich mach sie gerade auf.
+A | Geh mal auf Folie zwölf.
+B | Bin ich.
+A | Da muss die Überschrift größer.
+B | So?
+A | Ja, und das Bild ein Stück nach links.
+B | Was machen wir mit der Tabelle?
+A | Lösch die einfach raus.
+> heavy | Speichern.
+A | Kannst du mir die danach nochmal rüberschicken?
+
+@ phone de web quiet
+A | Ich hab die Seite jetzt auch auf.
+B | Dann scroll mal ganz runter.
+A | Und da soll das stehen?
+B | Ja, unter Lieferung und Versand.
+A | Ich seh da nichts.
+B | Lad die Seite mal neu.
+A | Ach, jetzt.
+> mild | Klick mal auf Versandkosten.
+B | Und, was steht da?
+
+@ phone de - quiet
+A | Wo steckst du denn?
+A | Ich steh hier seit zehn Minuten vor dem Kino.
+A | Schreib mir einfach, wenn du da bist.
+A | Nein, ich hab die Karten schon.
+A | Ruf mich zurück, ich hör dich ganz schlecht.
+A | Jetzt geht's wieder.
+A | Okay, bis gleich.
+
+@ phone de chat quiet
+A | Du, warte mal, ich bin gerade am Computer.
+> mild | Mach mal die Musik aus.
+A | So, jetzt hör ich dich besser.
+A | Sag mal, hast du Lust, am Samstag mit auf den Flohmarkt zu kommen?
+A | Der ist bei Hannover, glaub ich.
+> mild | Wie weit ist es von hier nach Celle?
+A | Ach, das ist ja gar nicht so weit.
+
+@ phone de - quiet
+A | Die Zahlen stimmen hinten und vorne nicht.
+B | Hast du die Formel geprüft?
+A | Welche Formel?
+B | Die in der Summenzeile. Klick da mal rein.
+A | Da steht nur eine Null.
+B | Dann markier mal die ganze Spalte und formatier die als Zahl.
+A | Oh Mann, das hätte ich auch selbst merken können.
+B | Mach mal einen Screenshot und schick mir den.
+
+@ tv de - quiet
+A | Lassen Sie die Waffe fallen, sofort!
+B | Sie haben doch keine Ahnung, mit wem Sie sich anlegen.
+A | Öffnen Sie den Tresor.
+B | Ich kenne den Code nicht.
+A | Dann ruf deinen Bruder an, der kennt ihn.
+B | Lass meinen Bruder da raus.
+A | Du hast fünf Minuten.
+B | Mach das Licht aus, da kommt jemand.
+A | Schließ die Tür ab.
+
+@ tv de - quiet
+A | Guten Abend, meine Damen und Herren, ich begrüße Sie zur Tagesschau.
+A | Der Bundestag hat heute über das neue Rentenpaket beraten.
+A | Die Opposition kritisierte den Entwurf scharf.
+B | Wir brauchen endlich eine Lösung, die auch in zehn Jahren noch trägt.
+A | In Hamburg demonstrierten am Nachmittag rund viertausend Menschen.
+A | Und nun die Wettervorhersage für morgen, Mittwoch, den vierundzwanzigsten Dezember.
+A | Im Süden fällt gebietsweise Schnee, sonst bleibt es trocken.
+A | Die Höchstwerte liegen zwischen null und sechs Grad.
+
+@ tv de - quiet
+A | Du kommst zu spät.
+B | Es tut mir leid, ich wurde aufgehalten.
+A | Von wem?
+B | Das kann ich dir nicht sagen.
+A | Dann geh.
+B | Hör mir doch wenigstens zu.
+A | Ich hab genug gehört.
+> mild | Mach mal lauter.
+B | Bitte, gib mir noch eine Chance.
+A | Setz dich. Und jetzt rede.
+
+@ tv de web quiet
+A | Und hier kommt Ihre nächste Frage, sie ist achttausend Euro wert.
+A | Wie heißt die Hauptstadt von Neuseeland?
+B | Ich glaube, das ist Wellington.
+A | Sind Sie sicher?
+B | Ja, ich logge das ein.
+A | Welcher Fluss fließt durch Prag?
+B | Da nehme ich den Telefonjoker.
+A | Wer schrieb den Roman Der Zauberberg?
+B | Das war Thomas Mann.
+
+@ tv de - quiet
+A | Bestellen Sie jetzt und sichern Sie sich das zweite Paar gratis!
+A | Rufen Sie an oder gehen Sie auf unsere Webseite.
+A | Nur solange der Vorrat reicht.
+B | Seit ich diese Matratze habe, schlafe ich wieder durch.
+A | Laden Sie jetzt unsere App herunter.
+A | Zu Risiken und Nebenwirkungen fragen Sie Ihren Arzt oder Apotheker.
+
+@ radio de - music
+A | Es ist sieben Uhr dreißig, hier sind die Nachrichten.
+A | Auf der A sieben Richtung Kassel zehn Kilometer Stau.
+A | Achtung, auf der A zwei liegt ein Reifen auf der linken Spur.
+A | Gleich geht's weiter mit dem Besten von heute.
+A | Klicken Sie einfach auf unserer Seite auf Mitmachen.
+A | Wer uns jetzt anruft, gewinnt zwei Karten.
+A | Bleiben Sie dran.
+
+@ radio de - quiet
+A | Heute reden wir über die Frage, warum wir eigentlich träumen.
+B | Ja, und das ist wirklich ein spannendes Thema.
+A | Was passiert denn da im Gehirn?
+B | Man weiß inzwischen, dass vor allem die REM-Phase wichtig ist.
+A | Erklär das mal für Leute, die davon noch nie gehört haben.
+B | Also, stell dir vor, dein Gehirn räumt nachts auf.
+A | Wie lange dauert so eine Phase?
+B | Am Anfang nur zehn Minuten, gegen Morgen fast eine Stunde.
+A | Abonniert unseren Podcast und lasst uns eine Bewertung da.
+
+@ radio de web quiet
+A | Eins zu null in der dreiundzwanzigsten Minute!
+A | Der Ball kommt von rechts, er nimmt ihn direkt.
+A | Was für ein Tor!
+B | Da hat die Abwehr komplett geschlafen.
+A | Spielstand nach der ersten Halbzeit, zwei zu eins für Freiburg.
+A | Wir geben zurück ins Studio.
+
+@ kids de - quiet
+A | Mama, warum ist der Himmel blau?
+B | Das liegt am Licht, Schatz.
+A | Wie viele Beine hat eine Spinne?
+B | Acht, das weißt du doch.
+A | Darf ich an den Computer?
+B | Erst die Hausaufgaben.
+A | Mach mal das Spiel an!
+B | Nein, jetzt nicht.
+A | Och, menno.
+
+@ kids de - quiet
+A | Zieh dir bitte die Schuhe an, wir müssen los.
+B | Ich find die nicht.
+A | Dann such sie, die stehen im Flur.
+B | Such du die doch.
+A | Mach die Tür zu, der Hund läuft raus.
+B | Der ist schon draußen.
+A | Oh nein. Hol ihn sofort zurück!
+
+@ kids de - quiet
+A | Was ist sieben mal acht?
+B | Vierundfünfzig?
+A | Nein, überleg nochmal.
+B | Sechsundfünfzig!
+A | Richtig. Und jetzt schreib das ins Heft.
+B | Wie schreibt man Schmetterling?
+A | Mit zwei t, hör doch mal genau hin.
+> mild | Zeig mal ein Bild von einem Admiral.
+B | Oh, der ist schön.
+
+@ self de doc quiet
+A | So, wo war ich.
+A | Ach Mist, jetzt hab ich das gelöscht.
+A | Warum geht das denn nicht?
+A | Komm schon, mach endlich.
+> heavy | Rückgängig.
+A | Na also, geht doch.
+A | Muss ich nachher noch dem Hausmeister schreiben.
+A | Wo hab ich denn meine Brille hingelegt?
+
+@ self de web quiet
+A | Hm, was wollte ich jetzt eigentlich?
+A | Das ist ja teurer als letzte Woche.
+A | Nee, das nehm ich nicht.
+> mild | Zeig mir mal was Günstigeres.
+A | Ich sollte langsam mal Feierabend machen.
+A | Boah, ist das wieder langsam heute.
+A | Ich glaub, ich mach mir erstmal einen Kaffee.
+
+@ self de - quiet
+A | Jetzt spinnt das Ding schon wieder.
+A | Weiter, weiter, weiter, ja, akzeptieren.
+A | Was willst du denn jetzt von mir?
+A | Neustarten? Nein, nicht jetzt.
+A | Später erinnern, genau.
+A | Dann halt nicht.
+
+@ reading de web quiet
+A | Zweihundert Gramm Mehl mit einer Prise Salz in eine Schüssel geben.
+A | Die Butter in kleinen Stücken dazugeben und alles verkneten.
+A | Den Teig eine halbe Stunde kalt stellen.
+A | Öffnen Sie das Menü und wählen Sie Einstellungen aus.
+A | Klicken Sie anschließend auf Speichern.
+A | Den Ofen auf hundertachtzig Grad vorheizen.
+
+@ reading de mail quiet
+A | Sehr geehrter Herr Vogt, vielen Dank für Ihre Anfrage.
+A | Bitte senden Sie uns das unterschriebene Formular bis zum fünfzehnten Januar zurück.
+A | Für Rückfragen stehen wir Ihnen gerne zur Verfügung.
+A | Drücken Sie die Eins, wenn Sie Fragen zu Ihrer Rechnung haben.
+
+@ call de - speech
+A | Hört ihr mich?
+B | Ja, wir hören dich, aber dein Bild steht.
+A | Moment, ich mach mal die Kamera aus und wieder an.
+B | Kannst du mal deinen Bildschirm teilen?
+A | Klar, welches Fenster wollt ihr sehen?
+B | Öffne mal die Tabelle mit den Kosten.
+A | Die hier?
+B | Genau, und jetzt scroll mal runter zu den Reisekosten.
+A | Okay, mach mal weiter.
+
+@ video de player speech
+A | Als Erstes öffnen wir die Einstellungen.
+A | Klickt jetzt oben rechts auf die drei Punkte.
+A | Und dann sucht ihr nach dem Eintrag Datenschutz.
+A | Wenn euch das Video gefallen hat, lasst einen Daumen nach oben da.
+A | Schließ das Fenster und starte den Computer neu.
+A | Bis zum nächsten Mal.
+
+@ table en - quiet
+A | Did you feed the cat?
+B | Yeah, she's already asleep again.
+A | Can you pass me the salt, please?
+B | Here you go.
+A | What time is your dentist appointment?
+B | Half past ten, I think.
+A | Turn that down a bit, will you?
+B | It's not even loud.
+A | Can you close the window, it's freezing.
+> mild | Open the calendar.
+B | Oh, it's at eleven.
+
+@ table en web quiet
+A | Who was that actor in the film last night?
+B | The tall one?
+A | Yeah, look him up, it's driving me mad.
+B | I left my phone upstairs.
+> mild | Search for the cast of The Crown.
+A | That's him, that's the one.
+B | He looks so young there.
+
+@ phone en - quiet
+A | Hi Dave, have you got a minute?
+A | Open up the spreadsheet and go to the second tab.
+A | Yeah, that one, scroll all the way down.
+A | What does it say in the last row?
+A | Okay, delete that and send it back to me.
+A | No, don't close it yet.
+A | Right, save it and we're done.
+A | Cheers, speak to you later.
+
+@ phone en mail quiet
+A | Good morning, I'm calling about my order.
+A | It was supposed to arrive last Friday.
+A | Could you check that for me?
+A | The number is four seven two nine.
+A | Can you send me an email when it ships?
+A | Thank you, have a nice day.
+
+@ tv en - quiet
+A | Put the gun down, Frank.
+B | You don't know what you're asking.
+A | Open the door, now!
+B | Call the police.
+A | Tell me where she is.
+B | Stop the car!
+A | Coming up next, a brand new episode.
+A | Go to our website and use the code winter twenty.
+
+@ radio en - quiet
+A | Welcome back to the show, I'm your host.
+A | So tell me, how did you get started?
+B | Well, it all began in my parents' garage.
+A | What's the longest river in Europe? Call us now.
+B | I think it's the Volga.
+A | We'll be right back after this short break.
+
+@ kids en - quiet
+A | Put your shoes on, we're late.
+B | I can't find them.
+A | Look under the bed.
+B | Can I play on the computer?
+A | Not until you've finished your homework.
+B | How do you spell necessary?
+A | One c, two s.
+
+@ self en doc quiet
+A | Where was I?
+A | Oh, come on, why won't you print?
+A | I really need a holiday.
+> heavy | Undo that.
+A | Right, that's better.
+
+@ table de - quiet
+A | Hast du die Fernbedienung gesehen?
+B | Such mal unterm Kissen.
+A | Da ist sie nicht.
+B | Dann mach den Fernseher halt am Gerät an.
+A | Schalt mal auf das Zweite um.
+B | Da läuft doch nur Fußball.
+A | Mach das mal aus, das guckt doch keiner.
+> heavy | Schalte die Lampe auf der Webseite in den Merkzettel.
+
+@ table de chat quiet
+A | Weißt du, wer mir heute geschrieben hat?
+B | Na, wer?
+A | Die Sabine, nach drei Jahren.
+B | Und, was wollte sie?
+A | Einfach nur mal hören, wie's geht.
+B | Hast du zurückgeschrieben?
+A | Noch nicht.
+B | Dann antworte ihr doch mal.
+> heavy | Schreib der Sabine, ich melde mich morgen in Ruhe.
+B | Das ist lieb.
+
+@ phone de - quiet
+A | Pass auf, ich diktier dir mal die Nummer.
+A | Null eins sieben eins, dann die vierundvierzig.
+A | Hast du das notiert?
+A | Schreib dir auch gleich die Adresse auf.
+A | Gartenstraße zwölf, der Eingang ist hinten.
+A | Such das am besten vorher bei Google Maps.
+A | Nein, da kannst du nicht parken.
+
+@ phone de - quiet
+A | Ist das Programm bei dir auch abgestürzt?
+B | Ja, starte den Rechner mal neu.
+A | Hab ich schon zweimal gemacht.
+B | Dann schau mal im Task-Manager nach.
+A | Wie komm ich da nochmal hin?
+B | Steuerung, Alt, Entfernen.
+> mild | Öffne den Task-Manager.
+A | Ja, da ist es, das hängt.
+B | Dann beende das einfach.
+
+@ tv de - music
+A | Und was machen wir jetzt?
+B | Wir warten, bis er schläft.
+A | Such im Arbeitszimmer nach dem Brief.
+B | Hier ist nichts.
+A | Schau in der Schublade nach.
+B | Warte, ich hab ihn. Lies vor, was da steht.
+A | Zeig mir das Foto.
+B | Das ist er. Das ist der Mann vom Bahnhof.
+
+@ self de - quiet
+A | Ich könnte heute Abend mal wieder Pizza machen.
+A | Tomaten sind auch keine mehr da.
+> heavy | Setz Tomaten auf die Einkaufsliste.
+A | Und Hefe, glaub ich, auch nicht.
+
+@ table de web quiet
+A | Die Heizung ist auch wieder teurer geworden.
+B | Dann mach sie halt runter.
+A | Ich dreh die jetzt auf zwei.
+B | Frag doch mal den Nachbarn, was der zahlt.
+> mild | Was kostet gerade eine Kilowattstunde Gas?
+A | Zwölf Cent, siehst du, das haben wir auch.
+B | Und Strom?
+> mild | Und Strom?
+A | Vierunddreißig, na dann.
+
+@ phone en - quiet
+A | Mum, click on the little picture of the envelope.
+A | No, the one at the bottom.
+A | Now type in my name.
+A | Press enter.
+A | Can you see my message?
+A | Close that window and try again.
+> mild | Volume down.
+A | Sorry, go on, I'm listening.
+
+@ table de - quiet
+A | Du, ich bin total fertig heute.
+B | Dann leg dich doch hin.
+A | Ich muss noch die Überweisung machen.
+B | Mach das morgen.
+A | Nee, das ist heute fällig.
+> mild | Öffne mal die Seite von der Sparkasse.
+A | So, wo ist jetzt der Zettel mit der Nummer?

@@ -9,6 +9,7 @@ leaves the machine: llama-server listens on 127.0.0.1 only.
 A failed or slow polish never loses a dictation — the caller falls back to
 the raw transcription.
 """
+import contextlib
 import ctypes
 import difflib
 import json
@@ -30,6 +31,7 @@ from typing import Callable, Optional
 import requests
 
 import core
+import fetch
 import wm
 from i18n import tr
 
@@ -83,6 +85,8 @@ MODELS = {
         "revision": "675cff42a74c774d6cb76f76d8eacb49b48c9b93",
         "file":     "gemma-4-E2B_q4_0-it.gguf",
         "size_mb":  3350,
+        "bytes":    3349516256,
+        "sha256":   "fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634",
     },
     "gemma4-e2b-q8": {
         "label":    "Gemma 4 E2B — Q8_0 (5 GB, best E2B quality)",
@@ -90,6 +94,8 @@ MODELS = {
         "revision": "b4243c156154b6dca9324415f8c7ccc098b4aed1",
         "file":     "gemma-4-E2B-it-Q8_0.gguf",
         "size_mb":  4967,
+        "bytes":    4967497152,
+        "sha256":   "996d08777aadc6bfd3c7375ef70ba25a0f55240075860754fdb18d6d860aa63a",
     },
     "gemma4-e4b-q4": {
         "label":    "Gemma 4 E4B — QAT Q4_0 (5.2 GB, smarter, still quick)",
@@ -97,6 +103,8 @@ MODELS = {
         "revision": "4b4a2c1d584be7264f87aac328a1bc739ce81b6c",
         "file":     "gemma-4-E4B_q4_0-it.gguf",
         "size_mb":  5155,
+        "bytes":    5154941280,
+        "sha256":   "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee",
     },
     "gemma4-e4b-q8": {
         "label":    "Gemma 4 E4B — Q8_0 (8 GB, best quality)",
@@ -104,6 +112,17 @@ MODELS = {
         "revision": "b8093469224f83f5c38f691eb906c380e9e63114",
         "file":     "gemma-4-E4B-it-Q8_0.gguf",
         "size_mb":  8031,
+        "bytes":    8031242688,
+        "sha256":   "34be82b17b4942d389b9b527170c4b058027abdd32531fda063d3d97dd8ce80a",
+    },
+    "gemma4-12b-q4": {
+        "label":    "Gemma 4 12B — QAT Q4_0 (7 GB, better but slower answers in Recall, needs a GPU with 10 GB)",
+        "repo":     "google/gemma-4-12B-it-qat-q4_0-gguf",
+        "revision": "29d097773436b69ff9feafd636ab4cf873786537",
+        "file":     "gemma-4-12b-it-qat-q4_0.gguf",
+        "size_mb":  6976,
+        "bytes":    6975879296,
+        "sha256":   "93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b",
     },
 }
 DEFAULT_MODEL = "gemma4-e2b-q4"
@@ -113,6 +132,7 @@ RUNTIME_DIR = core.DATA_DIR / "llama.cpp"
 SERVER_LOG = core.STATE_DIR / "llama-server.log"
 
 CTX_SIZE = 4096          # a dictation plus style sample and instructions
+ASSIST_CTX_SIZE = 16384  # with Recall or the PC control: the text of a page and its controls
 # The answer's budget is tight for the model on this computer: its context
 # (CTX_SIZE) holds the request and the answer, and a small model that does
 # not stop is cut off soon. A server of the user's own or one online gets at
@@ -244,49 +264,12 @@ def free_space_mb(path: Path = None) -> int:
 # Downloads
 
 def _download(url: str, dest: Path, progress_cb: Optional[Callable[[str], None]], label: str,
-              fraction_cb=None) -> None:
-    """Stream url to dest, resuming a .part file; progress_cb gets status
-    lines with speed and time left, fraction_cb feeds a progress bar. A
-    dropped connection (common on multi-GB files) is retried a few times from
-    where it stopped before giving up."""
-    last_err = None
-    for attempt in range(5):
-        try:
-            _download_once(url, dest, progress_cb, label, fraction_cb)
-            return
-        except (requests.ConnectionError, requests.Timeout,
-                requests.exceptions.ChunkedEncodingError) as e:
-            last_err = e
-            core.log.warning("download of %s interrupted (attempt %d): %s", label, attempt + 1, e)
-            if progress_cb:
-                progress_cb(tr("{label}: connection lost, resuming ...", label=label))
-            time.sleep(2 * (attempt + 1))
-    raise RuntimeError(f"download of {label} failed after retries: {last_err}")
-
-
-def _download_once(url: str, dest: Path, progress_cb: Optional[Callable[[str], None]], label: str,
-                   fraction_cb=None) -> None:
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    part = dest.with_name(dest.name + ".part")
-    have = part.stat().st_size if part.exists() else 0
-    headers = {"Range": f"bytes={have}-"} if have else {}
-    with requests.get(url, stream=True, headers=headers, timeout=60) as r:
-        if r.status_code == 416:            # the .part file is already complete
-            part.replace(dest)
-            return
-        r.raise_for_status()
-        mode = "ab" if r.status_code == 206 else "wb"
-        if mode == "wb":
-            have = 0
-        total = int(r.headers.get("Content-Length") or 0) + have
-        meter = core.ProgressMeter(label, progress_cb, fraction_cb)
-        meter.update(have, total)
-        with open(part, mode) as f:
-            for chunk in r.iter_content(chunk_size=1 << 20):
-                f.write(chunk)
-                have += len(chunk)
-                meter.update(have, total)
-    part.replace(dest)
+              fraction_cb=None, size: int = 0, digest: str = "", stop=None) -> None:
+    """Fetch url to dest (fetch.get: a broken line goes on where it stopped);
+    progress_cb gets status lines with speed and time left, fraction_cb feeds
+    a progress bar."""
+    meter = core.ProgressMeter(label, progress_cb, fraction_cb)
+    fetch.get(url, dest, size, digest, meter.update, stop)
 
 
 def _extract(archive: Path, into: Path) -> None:
@@ -302,7 +285,7 @@ def _extract(archive: Path, into: Path) -> None:
 
 
 def download_runtime(device: str, progress_cb: Optional[Callable[[str], None]] = None,
-                     fraction_cb=None) -> Path:
+                     fraction_cb=None, stop=None) -> Path:
     """Fetch and unpack the pinned llama.cpp build for this platform/device."""
     key = (_platform(), resolve_device(device))
     if key not in _ASSETS:
@@ -312,7 +295,7 @@ def download_runtime(device: str, progress_cb: Optional[Callable[[str], None]] =
     for asset in _ASSETS[key]:
         archive = into / asset
         if not archive.exists():
-            _download(_RELEASE_URL + asset, archive, progress_cb, f"llama.cpp {asset}", fraction_cb)
+            _download(_RELEASE_URL + asset, archive, progress_cb, f"llama.cpp {asset}", fraction_cb, stop=stop)
         if progress_cb:
             progress_cb(tr("Unpacking {asset} ...", asset=asset))
         if fraction_cb:
@@ -328,51 +311,41 @@ def download_runtime(device: str, progress_cb: Optional[Callable[[str], None]] =
 
 
 def download_model(model_id: str, progress_cb: Optional[Callable[[str], None]] = None,
-                   fraction_cb=None) -> Path:
-    """Fetch the pinned GGUF through huggingface_hub, like the Parakeet model.
-    The hub client speaks HF's chunked Xet protocol, resumes and retries on
-    its own; a plain ranged HTTP download of these multi-GB files kept
-    breaking. Progress comes from watching the folder grow."""
+                   fraction_cb=None, stop=None) -> Path:
+    """Fetch the pinned GGUF, like the speech model."""
     m = MODELS[model_id]
     dest = model_path(model_id)
     if dest.exists():
         return dest
-    # No console to draw on under pythonw.exe (issue #20); the folder watcher
-    # reports progress instead. Must be set before the hub is first imported.
-    os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
-    os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "60")
-    try:
-        from huggingface_hub import hf_hub_download
-    except ImportError as e:
-        raise RuntimeError("huggingface_hub is not installed — run: pip install huggingface_hub") from e
-    dest.parent.mkdir(parents=True, exist_ok=True)
     if progress_cb:
         progress_cb(tr("{file}: starting ...", file=m["file"]))
-    meter = core.ProgressMeter(m["file"], progress_cb, fraction_cb)
-    core.run_watching_folder(
-        lambda: hf_hub_download(repo_id=m["repo"], filename=m["file"], revision=m["revision"],
-                                local_dir=str(dest.parent), etag_timeout=60),
-        dest.parent, m["size_mb"] * 1_000_000, meter,
-    )
-    if not dest.exists():
-        raise RuntimeError(f"{m['file']} missing after download")
+    for p in (dest.parent / ".cache" / "huggingface").rglob("*.incomplete"):      # what the hub's own tool left and would not go on with
+        with contextlib.suppress(OSError):
+            p.unlink()
+    host = (os.environ.get("HF_ENDPOINT") or "https://huggingface.co").rstrip("/")
+    _download(f"{host}/{m['repo']}/resolve/{m['revision']}/{m['file']}", dest, progress_cb, tr("Language model"), fraction_cb,
+              m["bytes"], m["sha256"], stop)
     return dest
 
 
-def download_all(cfg, progress_cb: Optional[Callable[[str], None]] = None, fraction_cb=None) -> None:
+def download_all(cfg, progress_cb: Optional[Callable[[str], None]] = None, fraction_cb=None, stop=None) -> None:
     """Runtime first (small), then the model. Blocks; raises on failure.
     progress_cb(text) gets status lines, fraction_cb(0..1 or None) feeds a
     progress bar."""
     need = download_size_mb(cfg)
     free = free_space_mb()
-    if need and free < need + 500:
-        raise RuntimeError(tr("not enough disk space: {need} MB needed, {free} MB free", need=need, free=free))
+    part = model_path(cfg.get("polish_model", DEFAULT_MODEL))
+    part = part.with_name(part.name + ".part")
+    if part.exists():
+        need -= part.stat().st_size // 1_000_000        # it is on the disk already
+    if need > 0 and free < need + 500:
+        raise fetch.no_room(need * 1_000_000)
     device = cfg.get("polish_device", "auto")
     model_id = cfg.get("polish_model", DEFAULT_MODEL)
     if server_binary(device) is None:
-        download_runtime(device, progress_cb, fraction_cb)
+        download_runtime(device, progress_cb, fraction_cb, stop)
     if not model_installed(model_id):
-        download_model(model_id, progress_cb, fraction_cb)
+        download_model(model_id, progress_cb, fraction_cb, stop)
     if progress_cb:
         progress_cb(tr("Installed."))
 
@@ -441,14 +414,15 @@ def _linux_preexec():
         pass
 
 
-def server_command(binary: Path, model: Path, port: int, device: str, threads: int, parallel: int = 0):
+def server_command(binary: Path, model: Path, port: int, device: str, threads: int, parallel: int = 0,
+                   ctx_size: int = CTX_SIZE):
     """parallel: number of slots that generate at the same time (continuous
-    batching), each with its own CTX_SIZE context. 0 leaves it to llama-server
-    (it picks 4 slots that share one CTX_SIZE context: plenty for one person)."""
+    batching), each with its own ctx_size context. 0 leaves it to llama-server
+    (it picks 4 slots that share one ctx_size context: plenty for one person)."""
     ngl = "0" if resolve_device(device) == "cpu" else "all"
-    ctx = ["-c", str(CTX_SIZE)]
+    ctx = ["-c", str(ctx_size)]
     if parallel and parallel > 0:
-        ctx = ["-c", str(CTX_SIZE * parallel), "-np", str(parallel)]
+        ctx = ["-c", str(ctx_size * parallel), "-np", str(parallel)]
     return [
         str(binary),
         "-m", str(model),
@@ -465,8 +439,9 @@ class Server:
     """One llama-server for one model. start() returns at once; the model
     loads in the background and is_ready() flips when /health says ok."""
 
-    def __init__(self, model_id: str, device: str, threads: int, parallel: int = 0):
+    def __init__(self, model_id: str, device: str, threads: int, parallel: int = 0, ctx_size: int = CTX_SIZE):
         self.model_id = model_id
+        self.ctx_size = ctx_size
         self.device = device
         self.threads = threads
         self.parallel = parallel
@@ -483,7 +458,7 @@ class Server:
         model = model_path(self.model_id)
         if binary is None or not model.exists():
             raise RuntimeError(tr("polishing runtime or model not installed"))
-        cmd = server_command(binary, model, self.port, self.device, self.threads, self.parallel)
+        cmd = server_command(binary, model, self.port, self.device, self.threads, self.parallel, self.ctx_size)
         SERVER_LOG.parent.mkdir(parents=True, exist_ok=True)
         self._log = open(SERVER_LOG, "w", encoding="utf-8", errors="replace")
         kw = {}
@@ -714,19 +689,21 @@ def get_server(cfg):
     device = cfg.get("polish_device", "auto")
     threads = int(cfg.get("polish_threads", DEFAULT_THREADS))
     parallel = int(cfg.get("polish_parallel") or 0)    # the server sets this, see server/README.md
+    ctx_size = ASSIST_CTX_SIZE if cfg.get("pc_enabled") or cfg.get("recall_enabled") else CTX_SIZE
     with _server_lock:
         s = _server
         if isinstance(s, ExternalServer):
             s = _server = None
         if s is not None and (s.model_id != model_id or s.device != device
                               or s.threads != threads or getattr(s, "parallel", 0) != parallel
+                              or getattr(s, "ctx_size", CTX_SIZE) != ctx_size
                               or not s.alive()):
             s.stop()
             s = _server = None
         if s is None:
             if not installed(cfg):
                 return None
-            s = Server(model_id, device, threads, parallel)
+            s = Server(model_id, device, threads, parallel, ctx_size)
             s.start()
             _server = s
         return s
@@ -766,6 +743,28 @@ def profile_for(cfg, app: str, title: str) -> str:
 # The polish itself
 
 _THOUGHT = re.compile(r"<\|channel>.*?<channel\|>|<think>.*?</think>", re.S)
+
+
+# The line a mail begins with, up to its comma: "Hallo Herr Dr. Brandt, die Heizung …".
+_TITLE = r"(?:Dr|Prof|Mr|Mrs|Ms|Dipl|Ing|med|jur|[A-ZÄÖÜ])\."
+_GREETING = (r"(?:(?:hallo|hi|hey|hello|moin|good (?:morning|afternoon|evening)|guten (?:tag|morgen|abend))\b"
+             r"|(?:sehr geehrte[rsn]?|liebe[rs]?|dear)(?= +(?:(?-i:[A-ZÄÖÜ])|\[|alle?\b|everyone\b|colleagues\b|team\b)))")
+_GREETED = re.compile(rf"(?:(?i:{_GREETING})(?:{_TITLE}|[^,\n.!?:;]){{0,80}},[ \t]+)+(?=\S)")
+_MORE_NAMES = re.compile(r"(?!I\b)[A-ZÄÖÜ][\w.-]*(?: [A-ZÄÖÜ][\w.-]*)*(?:,| (?:und|and|&) [A-ZÄÖÜ])")
+_SUBJECT = re.compile(r"\s*(?:Betreff|Subject)\s*:[^\n]*(?:\n\s*|$)", re.I)
+
+
+def greeting_apart(out: str, mode: str) -> str:
+    """An email's greeting on a line of its own, with a blank line after it: the model does it one time and leaves it the next.
+    Only for a mode that asks for an email, and only where the text goes on behind the greeting's comma."""
+    subject = _SUBJECT.match(out)
+    if not (re.search(r"\b(?:complete|vollständige) e-?mail\b", mode, re.I) or subject and re.search(r"\be-?mail\b", mode, re.I)):
+        return out
+    m = _GREETED.match(out, subject.end() if subject else 0)
+    # "Hallo Anna, Peter und Jonas, …": where it ends is not certain. A second greeting: the line is one already.
+    if not m or _MORE_NAMES.match(out, m.end()) or re.match(rf"(?i:{_GREETING})", out[m.end():]):
+        return out
+    return out[:m.end()].rstrip() + "\n\n" + out[m.end():]
 
 
 def _clean(out: str) -> str:
@@ -1012,4 +1011,5 @@ def polish(cfg, text: str, app: str = "", title: str = "", mode: str = "", notes
             out = keep_leading_break(out, text)
     if not out:
         raise RuntimeError(tr("model returned nothing"))
+    out = greeting_apart(out, mode)
     return f"{out}\n\n{signature}" if signature else out

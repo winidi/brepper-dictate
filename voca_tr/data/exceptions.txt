@@ -1,0 +1,164 @@
+# Words the letter and stress rules get wrong.
+#
+# word <TAB> respelling <TAB> stressed syllable
+#
+# respelling: Turkish letters as said; "=" keeps the word's own spelling.
+#   Markers: L light l, K palatal k, G palatal g, ":" lengthens the vowel before.
+# stressed syllable: 1-based from the start; negative counts from the end.
+# A word listed here keeps its stress when suffixes follow ("faturanız").
+
+# ---- adverbs, conjunctions, greetings ----
+şimdi	=	1
+yarın	=	1
+sonra	=	1
+önce	=	1
+bugün	=	1
+belki	=	1
+ancak	=	1
+hemen	=	1
+evet	=	1
+hayır	=	1
+nasıl	=	1
+nerede	=	1
+nereye	=	1
+nereden	=	1
+niçin	=	1
+niye	=	1
+hangi	=	1
+kimse	=	1
+hiçbir	=	1
+hepsi	=	1
+şöyle	=	1
+böyle	=	1
+öyle	=	1
+merhaba	=	1
+lütfen	=	1
+çünkü	=	1
+sanki	=	1
+hatta	=	1
+mesela	=	1
+sadece	=	1
+ayrıca	=	1
+gerçekten	=	2
+kesinlikle	=	2
+üstelik	=	2
+efendim	=	2
+günaydın	=	2
+tabii	=	1
+bence	=	1
+sence	=	1
+yine	=	1
+iken	=	1
+
+# ---- days and months (said with these stresses in dates) ----
+pazartesi	=	2
+salı	=	1
+çarşamba	=	2
+perşembe	=	2
+cuma	=	1
+cumartesi	=	2
+pazar	=	1
+nisan	=	1
+mayıs	=	1
+haziran	=	2
+temmuz	=	1
+ağustos	=	1
+eylül	=	1
+ekim	=	1
+kasım	=	1
+aralık	=	1
+
+# ---- loanwords: stress, light l, palatal k/g ----
+fatura	=	2
+numara	=	2
+lira	=	1
+dolar	=	1
+avro	=	1
+posta	=	1
+dakika	=	2
+saniye	=	1
+metre	=	1
+litre	=	1
+mahalle	=	2
+cadde	=	1
+daire	=	2
+türkiye	=	1
+masa	=	1
+lokanta	=	2
+fabrika	=	1
+politika	=	2
+banka	=	1
+lamba	=	1
+radyo	=	1
+sigara	=	2
+doktor	=	1
+tiyatro	=	2
+kampanya	=	2
+makine	=	2
+ofis	=	1
+avrupa	=	1
+amerika	=	2
+almanya	=	2
+ingiltere	=	3
+italya	=	2
+rusya	=	1
+fransa	=	1
+atatürk	=	1
+kontrol	kontroL	-1
+alkol	alkoL	-1
+petrol	petroL	-1
+protokol	protokoL	-1
+futbol	futboL	-1
+rol	roL	1
+gol	goL	1
+hal	haL	1
+kalp	kaLp	1
+kabul	kabuL	-1
+meşgul	meşguL	-1
+usul	usuL	-1
+lazım	La:zım	1
+kâr	Kar	1
+türkçe	=	1
+ingilizce	=	3
+almanca	=	2
+fransızca	=	2
+arapça	=	2
+kürtçe	=	1
+rusça	=	1
+zazaca	=	2
+
+# ---- brands and foreign words, respelled ----
+clarvia	klarvia	2
+whatsapp	vatsap	1
+iphone	ayfon	1
+google	gugıl	1
+gmail	cimeyl	1
+hotmail	hotmeyl	1
+youtube	yutub	1
+facebook	feysbuk	1
+twitter	tivitır	1
+instagram	=	-1
+turkcell	türksel	1
+vodafone	vodafon	-1
+netflix	netfliks	1
+microsoft	maykrosoft	1
+windows	vindovs	1
+apple	epıl	1
+samsung	=	1
+nvidia	envidya	2
+playstation	pleysteyşın	2
+xbox	eksboks	1
+excel	eksel	1
+outlook	autluk	1
+zoom	zum	1
+bluetooth	blutut	1
+wifi	vayfay	1
+online	onlayn	1
+offline	oflayn	1
+email	imeyl	1
+mail	meyl	1
+okey	=	1
+chat	çet	1
+web	veb	1
+link	=	1
+depsaş	=	-1

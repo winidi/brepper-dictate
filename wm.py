@@ -45,10 +45,33 @@ class WMInfo:
     editable: bool | None = None  # the marked text can be written over; None: not known (Windows tells)
 
 
+@dataclass(frozen=True)
+class FrontWindow:
+    """The window in front, as page_watch.py looks at it every second: cheap
+    (no browser address, no marked text). x, y, w, h in screen pixels."""
+    wid: int = 0
+    pid: int | None = None
+    app_name: str = ""
+    title: str = ""
+    x: int = 0
+    y: int = 0
+    w: int = 0
+    h: int = 0
+
+
 class Backend:
     name = "none"
     overlay_kind = "none"
     can_grab = False      # whether active_window_id() gives a window Qt can photograph
+    can_watch = False     # whether front_window() and front_url() work (page_watch.py)
+
+    def front_window(self) -> FrontWindow | None:
+        """The focused window, cheaply, or None where it cannot be told."""
+        return None
+
+    def front_url(self, front: FrontWindow) -> str:
+        """The address of the browser tab in front of that window, or ""."""
+        return ""
 
     def get_info(self, deep: bool = True) -> WMInfo:
         """deep: also the browser address and marked text, where reading
@@ -76,6 +99,44 @@ class WindowsBackend(Backend):
     name = "windows"
     overlay_kind = "qt"
     can_grab = True
+    can_watch = True
+
+    def front_window(self) -> FrontWindow | None:
+        try:
+            from ctypes import wintypes
+            u = ctypes.windll.user32
+            k = ctypes.windll.kernel32
+            h = u.GetForegroundWindow()
+            if not h:
+                return None
+            n = u.GetWindowTextLengthW(h) + 1
+            buf = ctypes.create_unicode_buffer(n)
+            u.GetWindowTextW(h, buf, n)
+            pid = wintypes.DWORD()
+            u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+            exe = ""
+            ph = k.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+            if ph:
+                try:
+                    pbuf = ctypes.create_unicode_buffer(1024)
+                    size = wintypes.DWORD(1024)
+                    if k.QueryFullProcessImageNameW(ph, 0, pbuf, ctypes.byref(size)):
+                        exe = Path(pbuf.value).stem
+                finally:
+                    k.CloseHandle(ph)
+            rect = wintypes.RECT()
+            u.GetWindowRect(h, ctypes.byref(rect))
+            return FrontWindow(int(h), pid.value, exe, buf.value, rect.left, rect.top,
+                               rect.right - rect.left, rect.bottom - rect.top)
+        except Exception:
+            core.log.debug("front window lookup failed (windows)", exc_info=True)
+            return None
+
+    def front_url(self, front: FrontWindow) -> str:
+        # Not through UI Automation: asking switches on Chromium's accessibility
+        # in every tab, and this runs at each page change.
+        import browser_session
+        return browser_session.url_for_title(front.app_name, front.title) if a11y_url.is_browser(front.app_name) else ""
 
     def active_window_id(self):
         try:
@@ -172,10 +233,55 @@ def parse_xdotool(out: str) -> WMInfo:
                   int(y) if y.lstrip("-").isdigit() else None)
 
 
+def parse_front(out: str) -> FrontWindow | None:
+    """Output of `xdotool getactivewindow getwindowpid getwindowgeometry
+    --shell getwindowname`: the pid, WINDOW= X= Y= WIDTH= HEIGHT= SCREEN=,
+    then the title (last, so a title with "=" in it cannot be mistaken)."""
+    lines = out.split("\n")
+    if len(lines) < 2 or not lines[0].strip().isdigit():
+        return None
+    pid = int(lines[0].strip())
+    values, i = {}, 1
+    while i < len(lines) and "=" in lines[i] and lines[i].split("=", 1)[0] in ("WINDOW", "X", "Y", "WIDTH",
+                                                                                 "HEIGHT", "SCREEN"):
+        key, val = lines[i].split("=", 1)
+        values[key] = val.strip()
+        i += 1
+    title = "\n".join(lines[i:]).strip()
+
+    def num(key):
+        v = values.get(key, "")
+        return int(v) if v.lstrip("-").isdigit() else 0
+    return FrontWindow(num("WINDOW"), pid, program_name(pid), title, num("X"), num("Y"), num("WIDTH"),
+                       num("HEIGHT"))
+
+
 class X11Backend(Backend):
     name = "x11"
     overlay_kind = "qt"
     can_grab = True
+    can_watch = True
+
+    def front_window(self) -> FrontWindow | None:
+        if not shutil.which("xdotool"):
+            return None
+        try:
+            r = subprocess.run(["xdotool", "getactivewindow", "getwindowpid", "getwindowgeometry", "--shell",
+                                "getwindowname"], capture_output=True, text=True, timeout=CALL_TIMEOUT)
+        except Exception:
+            return None
+        return parse_front(r.stdout) if r.returncode == 0 else None
+
+    def front_url(self, front: FrontWindow) -> str:
+        """From the browser's session file (browser_session.py), else from the
+        accessibility layer where the desktop has it on."""
+        if not a11y_url.is_browser(front.app_name):
+            return ""
+        import browser_session
+        url = browser_session.url_for_title(front.app_name, front.title)
+        if not url:
+            url, _source = a11y_url.browser_url(front.pid, front.title)
+        return url
 
     def active_window_id(self):
         if not shutil.which("xdotool"):

@@ -1,0 +1,735 @@
+@ table de desktop quiet
+A | Gib mir mal das Salz rüber, bitte.
+B | Und mach gleich das Fenster zu, es zieht wie Hechtsuppe.
+A | Ich steh doch nicht schon wieder auf.
+C | Dann ess ich eben mit Schal.
+> mild | Sag mal, wie wird denn das Wetter am Nachmittag, zeig mal.
+
+@ alone de browser quiet
+> mild | Sag mal, wie lange muss so ein Hefeteig eigentlich gehen?
+
+@ phone de browser quiet
+A | Nee, du musst oben rechts auf die drei Punkte klicken.
+A | Siehst du die? Dann steht da irgendwo Einstellungen.
+A | Nicht das Zahnrad unten, das andere.
+A | Ja genau, und jetzt scrollst du ganz runter.
+
+@ alone de mail quiet
+> heavy | Och, die Werbemail da kann weg, die will ich gar nicht erst aufmachen.
+
+@ tv de player tv
+A | Besuchen Sie uns noch heute auf unserer Internetseite und sichern Sie sich zwanzig Prozent.
+A | Nur solange der Vorrat reicht.
+B | Möbel kaufen war noch nie so einfach.
+
+@ alone en browser music
+> mild | Uh, what's the weather doing in Edinburgh this weekend?
+
+@ kids de desktop quiet
+A | Papa, wie weit ist es eigentlich bis zum Mond?
+B | Puh, so ungefähr dreihundertachtzigtausend Kilometer.
+A | Und kann man da hinlaufen?
+B | Iss erst mal deine Nudeln auf.
+> mild | Wobei, zeig mir doch mal schnell Bilder von der Mondoberfläche.
+A | Boah, da sind ja lauter Löcher!
+
+@ alone de desktop quiet
+> mild | Wo hab ich denn bloß die Urlaubsfotos vom Bodensee hingepackt, such die mal.
+
+@ table en browser quiet
+A | Could you turn that down a bit, love? I can't hear myself think.
+B | It's the last song, hang on.
+A | You said that two songs ago.
+C | Somebody open the back door, the toast is burning.
+
+@ alone de doc quiet
+> heavy | Schreib unten drunter noch, dass wir die Kaution bis Ende des Monats erwarten.
+
+@ phone de mail quiet
+A | Hast du meine Mail nicht gekriegt?
+A | Dann guck doch mal im Spamordner nach.
+A | Die mit dem Anhang, die Rechnung vom Dachdecker.
+A | Kannst du die bitte gleich an die Versicherung weiterschicken? Ich komm heute nicht mehr dazu.
+A | Super, du bist ein Schatz.
+> heavy | So, die Rechnung geht jetzt raus an die Versicherung, schick sie ab.
+
+@ alone en mail quiet
+> heavy | Right, tell the landlord I'll be home Thursday afternoon if the boiler man wants to pop round.
+
+@ radio de desktop music
+A | Und jetzt Sie: Welcher Fluss fließt durch Dresden?
+A | Rufen Sie an unter der bekannten Nummer und gewinnen Sie zwei Konzertkarten.
+B | Auf der A sieben zwischen Kassel und Göttingen drei Kilometer stockender Verkehr.
+
+@ alone de chat quiet
+> mild | Hat die Chorgruppe eigentlich schon was wegen Sonntag geschrieben?
+
+@ self de doc quiet
+A | Sehr geehrte Damen und Herren, hiermit kündige ich, äh, fristgerecht.
+A | Fristgerecht oder zum nächstmöglichen Zeitpunkt, hm.
+A | Nee, das klingt so steif.
+> heavy | Ach komm, mach aus dem letzten Absatz was Freundlicheres.
+
+@ alone de player music
+> mild | Das Lied kann ich nicht mehr hören, spiel was anderes.
+
+@ tv en player tv
+A | Click the link below and claim your free trial today.
+B | Terms and conditions apply.
+A | Don't wait, search for us online right now.
+
+@ alone de browser quiet
+> mild | Guck mal eben, ob die Apotheke am Markt heute Nachmittag noch auf hat.
+
+@ kids de player tv
+A | Mach mal lauter, ich versteh die Maus gar nicht!
+B | Das ist laut genug, du sitzt ja direkt davor.
+A | Dann spul zurück, bitte bitte.
+
+@ alone en doc quiet
+> mild | Where's that paragraph about the deposit, can you jump to it?
+
+@ alone en browser quiet
+> mild | Any idea when the clocks go forward next year?
+
+@ table de browser music
+A | Wann fährt eigentlich morgen euer Zug?
+B | Kurz nach neun, glaub ich.
+A | Glaubst du oder weißt du?
+B | Schau halt selber nach, der Zettel hängt am Kühlschrank.
+> mild | Warte, ich guck das jetzt, zeig mir die Verbindungen von Ulm nach Hamburg morgen früh.
+A | Siehste, geht doch.
+
+@ alone de desktop quiet
+> mild | Boah, ist das klein, kannst du die Schrift irgendwie größer machen?
+
+@ phone en browser quiet
+A | Okay, so type your postcode into the little box.
+A | No, the box at the top, the white one.
+A | Now hit search and tell me what comes up.
+> mild | Sorry, just show me the bus times while we wait.
+
+@ alone de browser tv
+> mild | Ich bräuchte mal ein Rezept, irgendwas mit dem Kürbis, der hier rumliegt.
+
+@ tv de desktop tv
+A | Für zweiunddreißigtausend Euro: Wie heißt die Hauptstadt von Australien?
+B | Also ich würde ja Sydney sagen.
+A | Möchten Sie den Telefonjoker nehmen?
+B | Ja, rufen Sie bitte meinen Schwager an.
+
+@ alone de mail quiet
+> mild | Ist vom Finanzamt inzwischen irgendwas gekommen?
+
+@ alone en player quiet
+> mild | Play me something quiet, I've got a splitting headache.
+
+@ table de chat quiet
+A | Schreib der Tante, dass wir zu Ostern kommen.
+B | Schreib du doch, ich hab Teig an den Fingern.
+A | Immer ich.
+B | Und frag sie, ob sie wieder diesen Eierlikör macht.
+
+@ alone de chat quiet
+> heavy | Antworte der Nachbarschaftsgruppe einfach, dass ich die Leiter am Samstag vorbeibringe.
+
+@ phone de desktop quiet
+A | Ich sitz gerade selber vorm Rechner, warte kurz.
+A | Bei mir heißt das Ding Downloads, bei dir vielleicht auch.
+A | Lösch da bloß nichts, hörst du?
+> mild | Moment, mach mir mal den Ordner mit den Downloads auf.
+A | So, jetzt seh ich dasselbe wie du.
+
+@ alone de doc quiet
+> heavy | Speicher das Ganze mal ab, bevor mir wieder alles flöten geht.
+
+@ video de player quiet
+A | Und jetzt klickt ihr auf Datei und dann auf Speichern unter.
+A | Vergesst nicht, den Kanal zu abonnieren.
+A | Das Fenster dafür geht dann ganz von allein auf.
+A | Als Nächstes öffnen wir den Browser.
+> mild | Halt mal kurz an, ich komm nicht hinterher.
+
+@ alone en browser quiet
+> mild | How much is a flight to Lisbon in May, roughly?
+
+@ kids en desktop quiet
+A | Mum, what do octopuses eat?
+B | Crabs, mostly, I think. And little fish.
+A | Do they have teeth?
+B | Ask your teacher on Monday.
+
+@ alone de browser quiet
+> mild | Na, was kostet denn so ein neuer Staubsaugerroboter heutzutage?
+
+@ radio de desktop music
+A | Schalten Sie auch morgen wieder ein.
+B | Und nun die Wettervorhersage für das Wochenende.
+B | Holen Sie die Balkonpflanzen rein, es wird frostig.
+> mild | Wie kalt wird's denn bei uns heute Nacht wirklich?
+
+@ alone de player quiet
+> mild | Nochmal von vorne bitte, den Anfang hab ich verpasst.
+
+@ alone de mail quiet
+> heavy | Sag dem Handwerker per Mail, der Termin am Dienstag passt uns doch nicht, lieber Freitag.
+
+@ tv de browser tv
+A | Geben Sie einfach Ihre Postleitzahl ein und vergleichen Sie jetzt.
+A | Ihr neuer Stromtarif ist nur einen Klick entfernt.
+B | Kommissar, schicken Sie mir sofort die Akte rüber.
+
+@ alone de desktop quiet
+> mild | Uff, zeig mir erst mal den Kalender für Januar.
+
+@ phone de chat quiet
+A | Ja, schick mir das Foto einfach über die Familiengruppe.
+A | Nein, nicht als Datei, ganz normal.
+A | Und schreib dazu, wer drauf ist, die Oma erkennt ja sonst keinen.
+> mild | Such mir erst mal das Bild vom letzten Grillen raus.
+
+@ alone en desktop quiet
+> mild | Hang on, where did I save my CV? Find it for me.
+
+@ tv en player tv
+A | Question number seven: which planet has the most moons?
+B | Is it Saturn? I'm going to say Saturn.
+A | Lock it in.
+> mild | Actually, look that up for me, I reckon it's changed recently.
+
+@ alone de desktop quiet
+> heavy | Trag mir für den zwölften den Zahnarzt ein, viertel nach zehn.
+
+@ table de desktop tv
+A | Mach mal die Glotze leiser, die Kleine schläft.
+B | Wo ist denn das Ding schon wieder?
+A | Unterm Kissen, wie immer.
+B | Ah, hab's.
+
+@ alone de browser quiet
+> mild | Zeig mir nochmal die Seite von vorhin, die mit den Wanderschuhen.
+
+@ self en mail quiet
+A | Dear Sir or Madam, further to my letter of the third.
+> heavy | No, scratch that, take the whole first line out.
+
+@ alone de chat quiet
+> mild | Was hat der Verein denn gestern noch in die Gruppe gepostet, lies mal vor.
+
+@ alone en mail quiet
+> mild | Did the parcel people send anything? Tracking or whatever?
+
+@ phone de browser quiet
+A | Du musst das Passwort zurücksetzen, da führt kein Weg dran vorbei.
+A | Klick auf Passwort vergessen, das steht klein darunter.
+A | Dann kommt eine Mail, die machst du auf.
+A | Und schreib dir das neue diesmal auf, bitte.
+
+@ alone de doc quiet
+> heavy | Den zweiten Satz da, den streich bitte raus, der ist doppelt.
+
+@ radio en desktop music
+A | Text the word winter to our usual number for your chance to win.
+B | Turn it up, because here's one you all know.
+A | Head over to our website for the full playlist.
+
+@ alone de player tv
+> mild | Mach mal Pause, es hat an der Tür geklingelt.
+
+@ table de mail quiet
+A | Hast du dem Vermieter eigentlich geschrieben?
+B | Mach ich heute Abend.
+A | Das sagst du seit Sonntag.
+B | Dann schreib ihm doch selbst, du kannst das eh besser.
+> heavy | Na gut, fang mir eine Mail an den Vermieter an, wegen der tropfenden Heizung.
+A | Na endlich.
+
+@ alone de browser quiet
+> mild | Irgendwie muss man doch Rotweinflecken aus der Tischdecke kriegen, was hilft da?
+
+@ tv de player tv
+A | Drücken Sie jetzt den roten Knopf auf Ihrer Fernbedienung.
+B | Du hast mich angelogen, die ganzen Jahre.
+C | Ich wollte dich doch nur schützen.
+B | Pack deine Sachen und geh.
+> mild | Sag mal, was lief denn gestern Abend auf dem anderen Sender?
+
+@ alone en player music
+> mild | Stick that podcast about old railways back on.
+
+@ alone en chat quiet
+> heavy | Text the football group that I can't make training tonight, my knee's gone again.
+
+@ phone en mail quiet
+A | Can you forward me the booking confirmation when you get a sec?
+A | It'll be from the hotel, probably in your junk.
+A | Don't delete it, we need the reference number.
+> heavy | Okay, forward that hotel confirmation to my brother.
+
+@ alone de desktop quiet
+> heavy | Mach alles zu, ich geh ins Bett.
+
+@ kids de player music
+A | Darf ich noch eine Folge gucken?
+B | Nein, jetzt wird Zähne geputzt.
+A | Nur die halbe!
+B | Mach den Kasten aus, sofort.
+
+@ alone de mail quiet
+> mild | Such mir mal die Mail von der Krankenkasse vom Herbst raus.
+
+@ reading en doc quiet
+A | Delete all the old photographs, the letter said, and tell no one.
+A | She folded the page and sat very still by the window.
+A | Outside, the rain had not let up since noon.
+
+@ alone de browser quiet
+> heavy | Bestell mir die Druckerpatronen nochmal, dieselben wie letztes Mal.
+
+@ table en browser music
+A | What time does the tip close on Sundays?
+B | Four, I think. Google it.
+A | My hands are covered in paint.
+> mild | Fine, check when the recycling centre shuts on Sunday.
+B | See, told you to ask.
+
+@ alone de chat quiet
+> mild | Geh mal in den Chat mit dem Kegelverein, ganz nach oben.
+
+@ radio de player music
+A | Stimmen Sie jetzt in unserer App für Ihren Lieblingssong ab.
+B | Liebe Hörer, schreiben Sie uns, was bei Ihnen an Heiligabend auf den Tisch kommt.
+A | Bleiben Sie dran.
+
+@ alone de doc quiet
+> mild | Wie viele Seiten hat das Ding jetzt eigentlich schon?
+
+@ phone de desktop music
+A | Also der Drucker, hast du den überhaupt angeschaltet?
+B | Natürlich hab ich den angeschaltet.
+A | Dann geh auf Geräte und guck, ob der da auftaucht.
+B | Da steht offline.
+A | Zieh mal den Stecker und zähl bis zehn.
+
+@ alone en browser quiet
+> mild | Show me how to get a red wine stain out of a beige carpet, quick.
+
+@ tv de browser tv
+A | Jetzt neu: Bestellen Sie bequem von zu Hause aus.
+A | Geben Sie bei der Bestellung das Stichwort Winter an.
+> mild | Gibt's eigentlich den Krimi von gestern noch in der Mediathek?
+
+@ alone de desktop music
+> mild | Ich seh den Papierkorb nicht mehr, wo ist der denn hin?
+
+@ table de doc quiet
+A | Wer hat denn den letzten Joghurt gegessen?
+B | Ich nicht.
+C | Ich hab nur den mit Kirsche genommen.
+A | Das war der letzte, du Schlauberger.
+B | Schreib's auf den Einkaufszettel.
+
+@ alone de mail quiet
+> heavy | Schick die Zählerstände an die Stadtwerke, die Zahlen stehen in der Notiz von gestern.
+
+@ alone en player music
+> mild | Skip this one, it's dreadful.
+
+@ kids en player tv
+A | Can you make it louder? I can't hear the dinosaur.
+B | Ask nicely and sit back from the screen.
+A | Please, the big one's coming!
+B | Five more minutes and then it goes off.
+
+@ alone de browser quiet
+> mild | Wann ist denn nächstes Jahr Fronleichnam, fällt das wieder auf 'nen Donnerstag?
+
+@ phone de doc quiet
+A | Nein, die Überschrift machst du fett, nicht den ganzen Text.
+A | Markier das mit der Maus, einfach drüberziehen.
+A | Jetzt das große B da oben.
+A | Und speichern nicht vergessen.
+> heavy | Ach, mach du die Überschrift einfach selber fett.
+
+@ alone de chat quiet
+> heavy | Schreib meinem Skatbruder, äh, der Skatrunde, dass ich heute 'ne Viertelstunde später komme.
+
+@ table de player music
+A | Das ist doch von früher, wie hieß die Band nochmal?
+B | Liegt mir auf der Zunge.
+C | Irgendwas mit Steinen.
+A | Du immer mit deinen Steinen.
+> mild | Jetzt will ich's wissen, wer singt das Lied, das gerade läuft?
+
+@ alone de doc quiet
+> heavy | Mach aus den Stichpunkten da eine ordentliche Liste mit Nummern.
+
+@ tv en browser tv
+A | Now open your banking app and check your statements carefully.
+B | Fraudsters will often ask you to move your money.
+A | Hang up, and never share your code.
+B | Visit our website for more advice.
+> mild | Hm, open my bank statement, I want a look at that.
+
+@ alone en desktop quiet
+> heavy | Put the MOT down for the twenty third, half eight in the morning.
+
+@ phone de browser quiet
+A | Kannst du mir mal die Öffnungszeiten vom Bauhof raussuchen?
+A | Ich steh schon mit dem Anhänger vorm Haus.
+
+@ alone de browser music
+> mild | Mich würde ja interessieren, was die Bahncard inzwischen kostet.
+
+@ reading de browser quiet
+A | Stadtrat beschließt neue Parkgebühren, steht hier.
+A | Anwohner sollen sich bis Februar online melden.
+B | Lies mir das nicht alles vor, ich krieg schlechte Laune.
+A | Jetzt kommt doch erst der beste Teil.
+
+@ table de browser tv
+A | Bestell doch gleich noch Katzenfutter mit.
+B | Das schleppe ich lieber selber, geht schneller.
+A | Dann vergiss die Streu nicht.
+B | Schreib mir 'nen Zettel.
+C | Ich kann auch mitkommen, wenn's ein Eis gibt.
+> heavy | Schreib Katzenfutter und Streu auf die Einkaufsliste.
+
+@ alone de desktop quiet
+> mild | Kann man den Bildschirm ein bisschen dunkler stellen? Das blendet so.
+
+@ radio de desktop music
+A | Schreiben Sie sich unsere Nummer auf.
+B | Wer weiß, wie viele Zähne ein erwachsener Mensch hat?
+A | Die richtige Antwort verraten wir nach den Nachrichten.
+B | Suchen Sie uns auch im Netz, da gibt's die Sendung zum Nachhören.
+> mild | Wie viele Zähne sind das denn nun, schau mal nach.
+
+@ alone de player tv
+> mild | Spiel mir doch mal die Volksmusik, die Mutti immer so mochte.
+
+@ phone en desktop quiet
+A | Just restart it, honestly, turn it off and on again.
+B | I've done that twice.
+A | Then open the task manager and see what's hogging it.
+B | What on earth is a task manager?
+A | Press control, alt and delete together.
+
+@ alone de browser quiet
+> mild | Scroll mal weiter runter, da müssten die Preise stehen.
+
+@ kids de browser quiet
+A | Such mal, wo mein Turnbeutel ist!
+B | Bin ich eine Suchmaschine?
+A | Du findest doch immer alles.
+
+@ alone en desktop quiet
+> mild | Where have all my icons wandered off to?
+
+@ alone en doc quiet
+> heavy | Change the date at the top to the fifth of January, would you.
+
+@ table en chat quiet
+A | Did you reply to your sister about Saturday?
+B | Not yet, I'm thinking about it.
+A | Just send her a thumbs up.
+B | She hates that.
+> heavy | Alright, message my sister that Saturday's fine and we'll bring pudding.
+A | Good, she'll stop texting me now.
+
+@ alone de mail quiet
+> mild | Sind noch ungelesene Sachen da? Ich hab den ganzen Tag nicht reingeguckt.
+
+@ tv de player tv
+A | Schließen Sie die Augen und atmen Sie tief ein.
+A | Und nun heben Sie den linken Arm.
+B | Bei Nebenwirkungen fragen Sie Ihren Arzt oder Ihre Apotheke.
+
+@ alone de chat quiet
+> heavy | Lösch die Nachricht wieder, die ging an die falsche Gruppe!
+
+@ phone de player music
+A | Hörst du mich? Bei mir dudelt's im Hintergrund.
+A | Warte, ich muss das eben leiser drehen.
+> mild | Stopp mal die Musik, ich telefonier gerade.
+A | So, jetzt. Also wegen dem Geburtstag.
+A | Bringst du den Kartoffelsalat mit oder soll ich?
+
+@ alone en browser tv
+> mild | Is the chemist on the high street still open, do you know?
+
+@ video en player quiet
+A | So go ahead and drag the file into the trash.
+> mild | Rewind that bit about a minute, I missed it.
+
+@ alone de doc quiet
+> heavy | Schreib mal oben als Überschrift: Protokoll der Eigentümerversammlung.
+
+@ alone de browser quiet
+> mild | Mein Gott, wie heißt der Schauspieler aus der Schwarzwaldserie nochmal, such das mal.
+
+@ self de desktop quiet
+A | Wo war ich denn, ach ja.
+A | Erst die Belege, dann die Überweisung, dann Kaffee.
+> mild | Mach doch mal den Ordner mit der Steuer auf.
+A | Na bitte, da liegt ja alles.
+
+@ tv de desktop tv
+A | Wählen Sie jetzt die Eins für Kandidatin Nummer eins.
+B | Öffnet das Tor!
+C | Niemals, solange ich lebe.
+
+@ alone en chat quiet
+> mild | What did the neighbours say in the street group about the bins?
+
+@ alone de mail quiet
+> heavy | Sag der Versicherung zurück, dass die Fotos vom Wasserschaden im Anhang sind, und häng sie dran.
+
+@ phone de mail quiet
+A | Die haben dir bestimmt eine Bestätigung geschickt.
+A | Schau nach dem Absender mit dem blauen Logo.
+
+@ alone de desktop music
+> mild | Ich hätt gern den Taschenrechner, wo versteckt der sich?
+
+@ table de doc music
+A | Wie schreibt man eigentlich Rhythmus?
+B | Mit zwei h, glaub ich, irgendwo.
+A | Das hilft mir jetzt ungemein.
+
+@ alone en desktop quiet
+> mild | Can we have the screen a touch brighter, I can barely see.
+
+@ radio en desktop music
+A | And remember, you can listen again online any time you like.
+B | Coming up after the break, how to prune your roses.
+B | Grab a pen, you'll want to write this down.
+
+@ alone de doc quiet
+> mild | Spring mal ans Ende von dem Vertrag, da steht das mit der Kündigungsfrist.
+
+@ alone de browser quiet
+> mild | Uns fehlt noch ein Geschenk für einen Zehnjährigen, hast du 'ne Idee?
+
+@ alone de chat quiet
+> heavy | Schick dem Trainer ein kurzes Danke, mehr nicht.
+
+@ tv de browser tv
+A | Scannen Sie den Code am unteren Bildschirmrand.
+B | Und damit zurück ins Studio.
+C | Vielen Dank, wir schauen jetzt auf die Lottozahlen.
+
+@ alone en mail quiet
+> heavy | Bin all those emails from the clothing shop, I'm sick of them.
+
+@ reading de mail quiet
+A | Hier steht: Bitte bestätigen Sie Ihr Konto innerhalb von vierundzwanzig Stunden.
+A | Klicken Sie auf den folgenden Link.
+B | Das ist Betrug, Finger weg.
+> heavy | Ja, dann verschieb die Mail bitte in den Spam.
+
+@ alone de player quiet
+> mild | Ein bisschen lauter, ich hör ja nur die Hälfte.
+
+@ phone de desktop quiet
+A | Wann wollten wir uns treffen, am Siebzehnten?
+A | Trag dir das gleich ein, sonst vergisst du's wieder.
+A | Und bring das Werkzeug mit, das du dir geliehen hast.
+> heavy | Na dann, trag den Siebzehnten ein, Treffen mit Werkzeug.
+
+@ alone de desktop quiet
+> mild | Sag mal, ist mein Virenprogramm eigentlich noch aktuell?
+
+@ table de player tv
+A | Schalt mal um, das kann ja keiner ertragen.
+B | Gleich kommt der Sport.
+A | Dann eben ohne mich.
+C | Kann ich die Chips haben, wenn du gehst?
+> mild | Wie steht's eigentlich beim Fußball, zeig mal den Zwischenstand.
+
+@ alone en browser quiet
+> mild | I wanna know what time the shipping forecast comes on.
+
+@ self de mail quiet
+A | Mit freundlichen Grüßen, und Punkt.
+A | Ne, Komma gehört da gar nicht hin.
+> heavy | So, raus damit, abschicken.
+
+@ tv de player tv
+A | Heute zeigen wir Ihnen, wie Sie Ihr Handy richtig sichern.
+A | Gehen Sie in die Einstellungen und tippen Sie auf Konto.
+B | Löschen Sie vorher alte Dateien.
+
+@ alone de browser music
+> mild | Ich will nur wissen, ob die Fähre nach Norderney heute fährt, bei dem Wind.
+
+@ alone de desktop quiet
+> mild | Hab ich am Mittwoch überhaupt noch Luft?
+
+@ radio de desktop quiet
+A | Rufen Sie jetzt an und sagen Sie uns das Geheimgeräusch.
+B | Klingt wie ein Reißverschluss.
+A | Leider falsch, neuer Versuch in einer Stunde.
+
+@ alone en doc quiet
+> heavy | Add a line saying we've already paid half up front.
+
+@ alone en mail tv
+> mild | Has the dentist got back to me at all?
+
+@ table en player music
+A | Pass the remote, you're not even watching.
+B | I am listening though.
+A | Put the subtitles on then.
+B | You do it, it's in your lap.
+> mild | Put the subtitles on, would you, we can't agree.
+
+@ alone de chat quiet
+> mild | Zeig mir mal die Bilder, die in der Kegelgruppe rumgingen.
+
+@ alone de desktop quiet
+> heavy | Schmeiß die doppelten Fotos von der Konfirmation raus, die brauch ich nicht zweimal.
+
+@ phone de browser quiet
+A | Die Karten gibt's nur noch im Internet, ich sag's dir.
+A | Geh auf die Seite vom Theater und nimm Reihe fünf oder sechs.
+A | Bezahl mit Lastschrift, das geht am schnellsten.
+> mild | Warte, ich mach mal die Seite vom Stadttheater auf.
+A | Siehst du den Spielplan schon?
+
+@ alone de browser quiet
+> mild | Na los, such mir 'ne Werkstatt in der Nähe, die auch Fahrräder mit Akku macht.
+
+@ alone en player quiet
+> mild | Go back a few seconds, what did that man just say?
+
+@ alone de doc quiet
+> mild | Wo steht in dem Schreiben eigentlich die Summe, find die mal.
+
+@ tv de browser tv
+A | Jetzt herunterladen und die erste Fahrt ist gratis.
+B | Speichern Sie sich diesen Sender ab.
+A | Nur heute, nur für Sie.
+
+@ alone de chat quiet
+> heavy | Sag in der Elterngruppe ab, wir kommen nicht zum Basteln, Fieber.
+
+@ table de browser quiet
+A | Hol doch mal eben die Wäsche rein, es regnet gleich.
+B | Ich hab gerade die Füße oben.
+A | Das sehe ich.
+B | Fünf Minuten noch.
+> mild | Ich guck erst mal aufs Regenradar, mach das auf.
+
+@ self en desktop quiet
+A | Username, right, and then the long one with the dollar sign.
+> mild | Oh, bring up the folder with the scans.
+
+@ alone de mail quiet
+> heavy | Bedank dich bei der Frau vom Fundbüro, ich hol den Schirm am Montag ab.
+
+@ kids de player quiet
+A | Spiel das Lied nochmal!
+B | Das hatten wir jetzt fünfmal.
+A | Sechs ist meine Glückszahl.
+> mild | Na schön, dann spiel das Kinderlied mit dem Frosch nochmal.
+
+@ alone en desktop music
+> heavy | Shut the whole lot down, I'm done for today.
+
+@ phone en browser quiet
+A | Scroll down till you see the blue button.
+A | Don't click anything that says sponsored.
+> mild | Hold on, open the council website for me.
+A | Right, now find where it says council tax.
+
+@ alone de desktop quiet
+> mild | Äh, wie mach ich denn hier das WLAN wieder an, zeig mir mal die Einstellungen dafür.
+
+@ tv de player tv
+A | Und was sagt der Computer dazu?
+B | Computer, zeig mir die Koordinaten.
+C | Der Zugriff wurde verweigert, Captain.
+
+@ alone en chat quiet
+> heavy | Reply to the choir lot and say yes, I'll bring the folding chairs.
+
+@ radio de player music
+A | Drehen Sie lauter, jetzt kommt Ihr Wunschtitel.
+B | Notieren Sie sich den Termin, erster Advent nächstes Jahr.
+A | Alle Infos finden Sie auf unserer Seite.
+
+@ alone de browser quiet
+> mild | Wie viel sind eigentlich achtzig Franken in Euro?
+
+@ table de mail tv
+A | Haste die Rechnung schon bezahlt?
+B | Welche jetzt wieder?
+A | Die vom Schornsteinfeger, die liegt seit zwei Wochen da.
+B | Überweis du das, ich hab die Brille nicht da.
+> mild | Moment, ich such die Mail vom Schornsteinfeger, zeig die mal.
+
+@ alone en doc quiet
+> mild | How many words is this thing now?
+
+@ table en browser quiet
+A | Look up your own horoscope, I'm not doing it.
+B | You've got the glasses.
+C | Read mine while you're at it.
+> mild | Alright then, pull up the horoscope for Leo.
+
+@ alone de doc quiet
+> heavy | Notier mir: Winterreifen beim Nachbarn abholen und Frostschutz besorgen.
+
+@ tv en player tv
+A | Order now and we'll throw in a second blender absolutely free.
+B | But wait, there's more.
+A | Call the number on your screen.
+
+@ alone de mail quiet
+> mild | Antworten die vom Reisebüro eigentlich nie? Guck mal nach.
+
+@ phone de mail quiet
+A | Ich diktier dir das, hast du was zu schreiben?
+A | Punkt eins, die Heizung war drei Tage aus.
+B | Langsam, ich komm nicht mit.
+A | Und am Schluss forderst du eine Mietminderung.
+
+@ alone en browser quiet
+> mild | Find me some walking routes round the reservoir, nothing too steep.
+
+@ kids de browser quiet
+A | Zeig mir mal ein Bild von einem Axolotl!
+B | Ich muss erst hier fertig abwaschen.
+A | Du versprichst das immer.
+> mild | Komm her, wir gucken: such mal Bilder von Axolotls.
+A | Iiih, ist der süß.
+
+@ alone de chat quiet
+> mild | Wer hat denn da eben geschrieben? Lies vor.
+
+@ phone en doc quiet
+A | Put your name at the bottom and save it as a PDF.
+A | Not that one, the other menu.
+B | I swear this thing moves the buttons around.
+
+@ alone de desktop quiet
+> mild | Huch, alles weg, hol mir das Fenster von eben zurück.
+
+@ tv de mail tv
+A | Sie haben gewonnen! Antworten Sie noch heute.
+B | Werfen Sie solche Post einfach weg, rät die Polizei.
+C | Und geben Sie niemals Ihre Kontodaten preis.
+
+@ alone en mail quiet
+> mild | Pull up that message from the school about the trip.
+
+@ table de desktop quiet
+A | Wann hat eigentlich die Uroma Geburtstag?
+B | Im März, irgendwann um den zwanzigsten.
+A | Irgendwann reicht nicht, die ist da empfindlich.
+> heavy | Gut, dann trag den zwanzigsten März als Geburtstag von Uroma in den Kalender ein.
+B | Jedes Jahr bitte, sonst ist's nächstes wieder weg.
+
+@ alone de browser quiet
+> mild | Lohnt sich so eine Wärmepumpe bei einem alten Haus überhaupt?

@@ -1,0 +1,9 @@
+<!doctype html><html lang="de"><meta charset="utf-8"><title>Rundbrief</title>
+<style>body{font:15px sans-serif;margin:30px;width:760px}#ed{border:1px solid #999;padding:12px;min-height:120px}#md{width:100%;height:90px;font:inherit}button{margin:6px 6px 6px 0}</style>
+<!-- a text with formats, and a plain field whose button puts stars around the marked words -->
+<button id="b">Fett</button><button id="i">Kursiv</button><div id="ed" contenteditable="true" role="textbox" aria-label="Rundbrief"><p>Der Chor probt am Dienstag um 19 Uhr in der <a href="#a">Aula</a>.</p><p>Wer am Dienstag nicht kann, meldet sich bei <i>Ruth</i> oder Karl.</p></div>
+<h2>Notiz</h2><button id="mb">Hervorheben</button><textarea id="md" aria-label="Notiz">Milch, Brot und Brotaufstrich kaufen</textarea><p>Unten steht etwas zum Lesen: Die Bücherei schließt um 18 Uhr.</p>
+<script>
+window.S={};const ed=document.getElementById('ed'),md=document.getElementById('md');const tell=()=>{S.bold=[...ed.querySelectorAll('b,strong')].map((x)=>x.textContent);S.italic=[...ed.querySelectorAll('i,em')].map((x)=>x.textContent);S.text=ed.innerText;S.note=md.value;fetch('/state',{method:'POST',body:JSON.stringify(S)}).catch(()=>{})};
+document.getElementById('b').onclick=()=>{ed.focus();document.execCommand('bold');tell()};document.getElementById('i').onclick=()=>{ed.focus();document.execCommand('italic');tell()};document.getElementById('mb').onclick=()=>{const a=md.selectionStart,b=md.selectionEnd;if(a===b)return;md.value=md.value.slice(0,a)+'**'+md.value.slice(a,b)+'**'+md.value.slice(b);tell()};
+</script></html>

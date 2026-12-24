@@ -1,0 +1,45 @@
+# German abbreviations written with a dot (without the trailing dot).
+# Columns: abbr  when(always|title|number)  expansion
+dr      title   Doktor
+prof    title   Professor
+hr      title   Herr
+fr      title   Frau
+st      title   Sankt
+dipl    title   Diplom
+ing     title   Ingenieur
+nr      number  Nummer
+kap     number  Kapitel
+abs     number  Absatz
+abb     number  Abbildung
+bd      number  Band
+tel     number  Telefon
+ca      always  circa
+bzw     always  beziehungsweise
+usw     always  und so weiter
+etc     always  et cetera
+vs      always  versus
+evtl    always  eventuell
+ggf     always  gegebenenfalls
+inkl    always  inklusive
+exkl    always  exklusive
+max     always  maximal
+min     always  minimal
+vgl     always  vergleiche
+sog     always  sogenannte
+mio     always  Millionen
+mrd     always  Milliarden
+tsd     always  Tausend
+jh      always  Jahrhundert
+std     always  Stunden
+sek     always  Sekunden
+str     always  Straße
+jan     always  Januar
+feb     always  Februar
+mär     always  März
+apr     always  April
+aug     always  August
+sep     always  September
+sept    always  September
+okt     always  Oktober
+nov     always  November
+dez     always  Dezember

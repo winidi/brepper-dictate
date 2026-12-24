@@ -142,29 +142,6 @@ def test_progress_meter_speed_eta_and_throttle():
     assert lines[0] == "f: 0 / 1000 MB · calculating time left ...".replace("0 / 1000 MB", "0 / 0 MB")
 
 
-def test_run_watching_folder_reports_growth(tmp_path):
-    seen = []
-    meter = core.ProgressMeter("x", fraction_cb=seen.append)
-
-    def download():
-        (tmp_path / "a.part").write_bytes(b"x" * 50)
-        time.sleep(0.4)                   # longer than the meter's report interval
-        (tmp_path / "a.part").write_bytes(b"x" * 100)
-        time.sleep(0.1)
-        return "done"
-
-    assert core.run_watching_folder(download, tmp_path, 100, meter, interval=0.02) == "done"
-    assert seen[0] == 0.0 and seen[-1] == 1.0
-    assert any(0 < f < 1 for f in seen)
-
-
-def test_run_watching_folder_unknown_total(tmp_path):
-    fractions = []
-    meter = core.ProgressMeter("x", fraction_cb=fractions.append)
-    core.run_watching_folder(lambda: None, tmp_path, 0, meter)
-    assert fractions == [None, None]
-
-
 # --- failed recordings -------------------------------------------------------
 
 def test_keep_failed_audio_keeps_newest_three(tmp_path, monkeypatch):
@@ -383,3 +360,16 @@ def test_kde_without_setxkbmap_still_knows_the_layout(monkeypatch, tmp_path):
     monkeypatch.setattr(core, "_layout_cache", None)
     assert core.keyboard_layout_and_variant() == ("de", "")
     assert core.keyboard_layout() == "de"
+
+
+def test_a_second_brepper_keeps_everything_in_a_folder_of_its_own(tmp_path):
+    """DICTATE_HOME: to try a new version beside the one in use."""
+    import os
+    import subprocess
+    import sys
+    code = ("import core; print(core.CONFIG_DIR); print(core.STATE_DIR); print(core.DATA_DIR); print(core.CONFIG_PATH)")
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    out = subprocess.run([sys.executable, "-X", "utf8", "-c", code], capture_output=True, text=True, encoding="utf-8",
+                         cwd=root, env={**os.environ, "DICTATE_HOME": str(tmp_path / "zwei")}, timeout=60)
+    lines = out.stdout.split()
+    assert lines == [str(tmp_path / "zwei")] * 3 + [str(tmp_path / "zwei" / "config.json")], out.stderr

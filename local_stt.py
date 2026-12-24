@@ -18,34 +18,33 @@ from typing import Callable, Optional
 import numpy as np
 
 import core
+import fetch
 from i18n import tr
 
-# huggingface_hub warns on Windows that its cache cannot use symlinks; we
-# download straight into MODEL_DIR, so the cache layout does not matter.
-os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
-# Its progress bars go nowhere useful: the GUI watches the folder instead,
-# and under pythonw.exe there is no console to draw them on (issue #20).
-os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
-# The hub gives up after 10 s without data by default, which a slow link exceeds.
-os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "60")
-
-# Each revision is pinned, so users always get the exact bits we tested against.
+# Each revision is pinned, so users always get the exact bits we tested against:
+# every file with its size and its checksum as the hub states them.
 MODELS = {
     "parakeet-primeline-int8": {
         "dir": "parakeet-primeline-onnx",
         "repo": "flozen1981/parakeet-primeline-onnx",
         "revision": "d548e25b9bfe559aa274f361892dc4ed5d64743a",
-        "files": ["encoder.int8.onnx",
-                  "encoder.int8.onnx.data",   # the 621 MB weight blob — MUST be next to encoder.int8.onnx
-                  "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"],
-        "bytes": 650_000_000,     # for the progress bar when the hub cannot be asked for the sizes
+        "files": {"encoder.int8.onnx": (1548009, "d4232f86718da0330167fb10789d1a35cffe6a60cd58239957943a8d9bc24c63"),
+                  # the 621 MB weight blob — MUST be next to encoder.int8.onnx
+                  "encoder.int8.onnx.data": (650776320, "d3b0d27912043d38a3c2ce4f2c03124be30bc1ff57d976302908954b2e8fe7bb"),
+                  "decoder.int8.onnx": (11845275, "fb4ddefe200706cabb27ee3fc1c81efa50555a4c8a8e00b663cc795216fb9369"),
+                  "joiner.int8.onnx": (6355277, "8220c0d117d81bdd0d8c770881932ac340f1ce4b36932941d561d11ad1aaffce"),
+                  "tokens.txt": (102132, "git:6fc5460dee56572d6b34a19e42a45aeddc245cde")},
+        "hints": 1.5,             # it can be told names beforehand (take_hints); how much they weigh, tried with these two models only
     },
     "parakeet-tdt-0.6b-v3-int8": {
         "dir": "parakeet-tdt-0.6b-v3-int8",
         "repo": "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
         "revision": "ed5d745623472f97cfc2e6c2916ee248798fc5a8",
-        "files": ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"],
-        "bytes": 671_000_000,
+        "files": {"encoder.int8.onnx": (652282294, "1afbe69c1ffdabee94755f42e4daf1d93549131a3da11356bda84fcef0f2c479"),
+                  "decoder.int8.onnx": (11845274, "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5"),
+                  "joiner.int8.onnx": (6355277, "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98"),
+                  "tokens.txt": (93939, "git:fc43e1c723e262df60b70e1919614417162d1fe2")},
+        "hints": 1.5,             # without names it makes as many mistakes as the one-way reading: 100 of 1296 English words both ways
     },
     # English only. Measured 2026-12-08 on 73 LibriSpeech clips (8 min, Ryzen
     # 9950X, 4 threads): v3 3.9 % wrong words, 30 s of speech in 1.9 s; v2
@@ -55,15 +54,19 @@ MODELS = {
         "dir": "parakeet-tdt-0.6b-v2-int8",
         "repo": "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
         "revision": "84b478d541cdbf0c296a7ab5f1e20a6f8f998114",
-        "files": ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"],
-        "bytes": 661_300_000,
+        "files": {"encoder.int8.onnx": (652282309, "92a10bd9c23936ea0566c29f963bc57c2a5df4261b6a8921c39abea66557ca8b"),
+                  "decoder.int8.onnx": (7257753, "4d097bae3bac5c96018d5293ba39f1b657296102b142affda40378f38b020f41"),
+                  "joiner.int8.onnx": (1739080, "77a29f3e5ac7d37074e0af465391b80f314015d5b97f0f90c6c7767f1d56f428"),
+                  "tokens.txt": (9384, "git:f0742785f6073e80b911964c455b05f3609bf23b")},
     },
     "parakeet-tdt-110m-en": {
         "dir": "parakeet-tdt-110m-en",
         "repo": "csukuangfj/sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000",
         "revision": "e9bea5a06247dc3f55319ff23d34b0328f2f5ddf",
-        "files": ["encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt"],
-        "bytes": 477_400_000,
+        "files": {"encoder.onnx": (456050698, "db260f1073c654c37dd65006885d1ee98ff16c22463b1ef992bbcabc29780a3f"),
+                  "decoder.onnx": (15753086, "3da156bde41a04c94ef783e0bd92928e9974e08645b976a22d0c3e1063510249"),
+                  "joiner.onnx": (5596854, "b603765c0724a0768c378a23326dabbeb9cfea932d260e4fcc14384fa5fd5aff"),
+                  "tokens.txt": (9953, "git:ca1e2d374bcf7035ff0b8f359f1aa51ad6dc995c")},
     },
 }
 DEFAULT_MODEL = "parakeet-primeline-int8"
@@ -81,16 +84,27 @@ def _known(model: str = "") -> str:
 
 def select(model: str) -> str:
     """Use this model from now on (an unknown name: the German one)."""
-    global _current, MODEL_DIR, MODEL_REPO, MODEL_REVISION, MODEL_FILES, MODEL_BYTES
+    global _current, MODEL_DIR, MODEL_REPO, MODEL_REVISION, MODEL_FILES
     _current = model if model in MODELS else DEFAULT_MODEL
     m = MODELS[_current]
     MODEL_DIR = model_dir(_current)
-    MODEL_REPO, MODEL_REVISION, MODEL_FILES, MODEL_BYTES = m["repo"], m["revision"], m["files"], m["bytes"]
+    MODEL_REPO, MODEL_REVISION, MODEL_FILES = m["repo"], m["revision"], list(m["files"])
     return _current
 
 
+_hinted = False
+
+
+def take_hints(on: bool) -> None:
+    """From now on a recognizer is made that can be told names for one take (transcribe, hints): "Do it" and Recall tell it
+    what is on the screen. It follows four ways to read the sound instead of one, 7 to 10 % more time. Measured with 546
+    sentences of local voices: 398 of 5307 words wrong before, 381 this way without names, 359 with them."""
+    global _hinted
+    _hinted = bool(on)
+
+
 _current = DEFAULT_MODEL
-MODEL_DIR = MODEL_REPO = MODEL_REVISION = MODEL_FILES = MODEL_BYTES = None
+MODEL_DIR = MODEL_REPO = MODEL_REVISION = MODEL_FILES = None
 select(DEFAULT_MODEL)
 TARGET_SR = 16000
 DEFAULT_THREADS = 4
@@ -105,7 +119,7 @@ def model_file(part: str, model: str = "") -> str:
 
 def download_mb(model: str = "") -> int:
     """About how many MB the model's download is, for the button."""
-    return int(round(MODELS[_known(model)]["bytes"] / 1e6, -1))
+    return int(round(model_size_bytes(model) / 1e6, -1))
 
 
 def model_installed(model: str = "") -> bool:
@@ -113,69 +127,90 @@ def model_installed(model: str = "") -> bool:
     return all((model_dir(model) / f).exists() for f in MODELS[model]["files"])
 
 
+def begun(model: str = "") -> bool:
+    """A part of it is here: the download was started once and did not get to its end."""
+    model = _known(model)
+    return not model_installed(model) and any((model_dir(model) / (f + ".part")).exists() or (model_dir(model) / f).exists() for f in MODELS[model]["files"])
+
+
 def model_size_bytes(model: str = "") -> int:
-    """Total size of the model files, from the hub; its "bytes" when offline."""
-    m = MODELS[_known(model)]
-    try:
-        from huggingface_hub import HfApi
-        infos = HfApi().get_paths_info(m["repo"], m["files"], revision=m["revision"])
-        total = sum(getattr(i, "size", 0) or 0 for i in infos)
-        return total or m["bytes"]
-    except Exception:
-        return m["bytes"]
+    """Total size of the model's files."""
+    return sum(size for size, _digest in MODELS[_known(model)]["files"].values())
+
+
+def file_url(model: str, name: str) -> str:
+    """Where a file of the model is fetched from; HF_ENDPOINT names another place, as with the hub's own tools."""
+    m = MODELS[model]
+    return f"{(os.environ.get('HF_ENDPOINT') or 'https://huggingface.co').rstrip('/')}/{m['repo']}/resolve/{m['revision']}/{name}"
+
+
+_fetching = threading.Lock()        # the welcome window and the settings may both want it
 
 
 def download_model(progress_cb: Optional[Callable[[str], None]] = None,
-                   fraction_cb: Optional[Callable[[Optional[float]], None]] = None, model: str = "") -> None:
-    """Download the pinned revision of the model ("" the one in use) from
-    HuggingFace into its folder.
+                   fraction_cb: Optional[Callable[[Optional[float]], None]] = None, model: str = "", stop=None) -> None:
+    """Download the pinned revision of the model ("" the one in use) into its
+    folder. What came already is kept: a download that broke off, or was
+    stopped by the event `stop`, goes on where it was.
 
-    Blocks. Raises RuntimeError on failure. `progress_cb(msg)` gets status
-    lines with bytes, speed and time left; `fraction_cb(0..1 or None)` feeds a
-    progress bar.
+    Blocks. Raises fetch.Trouble (a RuntimeError with a sentence for the
+    person). `progress_cb(msg)` gets status lines with bytes, speed and time
+    left; `fraction_cb(0..1 or None)` feeds a progress bar.
     """
-    try:
-        from huggingface_hub import snapshot_download
-    except ImportError as e:
-        raise RuntimeError(
-            "huggingface_hub is not installed — run: pip install huggingface_hub"
-        ) from e
     model = _known(model)
-    m, folder = MODELS[model], model_dir(model)
-    folder.mkdir(parents=True, exist_ok=True)
+    folder, files = model_dir(model), MODELS[model]["files"]
     if progress_cb:
         progress_cb(tr("Downloading model (~{mb} MB, one-time) ...", mb=download_mb(model)))
-    meter = core.ProgressMeter(tr("Model"), progress_cb, fraction_cb)
-    core.run_watching_folder(
-        lambda: snapshot_download(
-            repo_id=m["repo"],
-            revision=m["revision"],
-            local_dir=str(folder),
-            allow_patterns=m["files"],
-            etag_timeout=60,
-        ),
-        folder, model_size_bytes(model), meter,
-    )
+    with _fetching:
+        _sweep(folder)
+        meter, total, done = core.ProgressMeter(tr("Model"), progress_cb, fraction_cb), model_size_bytes(model), 0
+        missing = {f: size for f, (size, _digest) in files.items() if not (folder / f).exists()}
+        parts = sum(p.stat().st_size for f in missing if (p := folder / (f + ".part")).exists())
+        if not fetch.room_for(folder, sum(missing.values()) - parts):
+            raise fetch.no_room(sum(missing.values()) - parts)
+        for name, (size, digest) in files.items():
+            if name in missing:
+                fetch.get(file_url(model, name), folder / name, size, digest, lambda n, _whole, so_far=done: meter.update(so_far + n, total), stop)
+            done += size
+            meter.update(done, total)
     if progress_cb:
         progress_cb(tr("Model downloaded."))
+
+
+def _sweep(folder) -> None:
+    """Up to 0.21 the hub's own tool did the download. What it did not finish it began anew the next time, and the pieces stayed on the disk."""
+    for p in (folder / ".cache" / "huggingface").rglob("*.incomplete"):
+        try:
+            p.unlink()
+        except OSError:
+            pass
 
 
 class LocalRecognizer:
     """Wraps sherpa_onnx.OfflineRecognizer with async load + warmup + decode lock."""
 
-    def __init__(self, num_threads: int, model: str = ""):
+    def __init__(self, num_threads: int, model: str = "", hinted: bool = False):
         self.num_threads = num_threads
         self.model = _known(model)
+        self.hinted = hinted and bool(MODELS[self.model].get("hints"))
         self._recognizer = None
         self._decode_lock = threading.Lock()
         self._ready = threading.Event()
         self._load_error: Optional[Exception] = None
+        self.sure = 1.0                 # how sure the model was of the words it gave last, 0 to 1
         threading.Thread(target=self._load, daemon=True).start()
 
     def _load(self) -> None:
         try:
             import sherpa_onnx
             folder = model_dir(self.model)
+            how = dict(decoding_method="greedy_search")
+            if self.hinted:
+                try:
+                    how = dict(decoding_method="modified_beam_search", max_active_paths=4, modeling_unit="bpe",
+                               bpe_vocab=str(_pieces(folder)), hotwords_score=MODELS[self.model]["hints"])
+                except OSError:
+                    self.hinted = False          # no place to write to: as ever, without names
             rec = sherpa_onnx.OfflineRecognizer.from_transducer(
                 encoder=str(folder / model_file("encoder", self.model)),
                 decoder=str(folder / model_file("decoder", self.model)),
@@ -183,7 +218,7 @@ class LocalRecognizer:
                 tokens=str(folder / "tokens.txt"),
                 model_type="nemo_transducer",
                 num_threads=self.num_threads,
-                decoding_method="greedy_search",
+                **how,
             )
             # Warmup: two 1-second silences. First real decode is ~2x slower
             # without this, and the user is waiting on the first one.
@@ -203,8 +238,9 @@ class LocalRecognizer:
     def wait_ready(self, timeout: Optional[float] = None) -> bool:
         return self._ready.wait(timeout)
 
-    def transcribe(self, audio: np.ndarray) -> str:
-        """Take int16 mono 16 kHz audio (shape (N,) or (N, 1)), return text."""
+    def transcribe(self, audio: np.ndarray, hints=()) -> str:
+        """Take int16 mono 16 kHz audio (shape (N,) or (N, 1)), return text.
+        hints: names that may come up in it (take_hints), one that matters more as (name, weight)."""
         self._ready.wait()
         if self._recognizer is None:
             raise RuntimeError(f"local recognizer failed to load: {self._load_error}")
@@ -216,7 +252,7 @@ class LocalRecognizer:
         parts = []
         with self._decode_lock:
             for chunk in _split(audio):
-                text = self._decode(chunk)
+                text = self._decode(chunk, hints)
                 # The model now and then returns nothing for a long piece that
                 # clearly holds speech; shorter pieces of the same audio decode.
                 if not text and len(chunk) > RETRY_CHUNK_S * TARGET_SR:
@@ -245,19 +281,42 @@ class LocalRecognizer:
         kept = [w for t, w in words[start:] if t < hi]
         return (words[start - 1][1] if start else ""), " ".join(kept)
 
-    def _decode(self, chunk: np.ndarray) -> str:
-        return self._result(chunk).text.strip()
+    def _decode(self, chunk: np.ndarray, hints=()) -> str:
+        begin, end = edges(chunk)
+        return self._result(chunk[begin:end], hints).text.strip()
 
-    def _result(self, chunk: np.ndarray):
+    def _result(self, chunk: np.ndarray, hints=()):
         # Quiet input (speech around -45 dBFS, peak ~0.03) comes back empty
         # as a whole; the same audio raised to a peak of 0.5 decodes in full.
         peak = float(np.abs(chunk).max()) if len(chunk) else 0.0
         if 0.0 < peak < TARGET_PEAK:
             chunk = chunk * min(TARGET_PEAK / peak, MAX_GAIN)
-        s = self._recognizer.create_stream()
+        named = "/".join(filter(None, map(_hint, hints or ()))) if self.hinted else ""
+        s = self._recognizer.create_stream(named) if named else self._recognizer.create_stream()
         s.accept_waveform(TARGET_SR, chunk)
         self._recognizer.decode_stream(s)
-        return s.result
+        r = s.result
+        told = getattr(r, "ys_log_probs", None)
+        self.sure = float(np.exp(np.mean(told))) if told else 1.0
+        return r
+
+
+def _hint(hint) -> str:
+    """A name as the recogniser wants to be told it; (name, weight): with a weight of its own instead of the model's "hints"."""
+    name, weight = hint if isinstance(hint, tuple) else (hint, 0)
+    name = re.sub(r"[^\w .-]|_", " ", name).strip()
+    return f"{name} :{weight:g}" if name and weight else name
+
+
+def _pieces(folder):
+    """The list of the model's word pieces as sherpa-onnx wants it to spell the names it is told: made once from tokens.txt."""
+    out = folder / "pieces.vocab"
+    if not out.exists():
+        rows = [ln.rstrip("\n").rsplit(" ", 1) for ln in (folder / "tokens.txt").read_text(encoding="utf-8").split("\n") if ln.strip()]
+        part = folder / f"pieces.{os.getpid()}.part"
+        part.write_text("".join(f"{piece}\t{-float(i)}\n" for piece, i in rows), encoding="utf-8", newline="\n")
+        part.replace(out)
+    return out
 
 
 def split_words(tokens, stamps) -> list:
@@ -351,6 +410,35 @@ def _split(audio: np.ndarray, max_s: float = MAX_CHUNK_S):
     yield audio
 
 
+# Silence around a short sentence. The model hears each take against its own
+# average, and a second and a half of nothing on both sides shifts that so far
+# that "Öffne mal Google" came back empty, or as other words. Worst with a
+# headset that mutes itself while nobody speaks, and with a very quiet room.
+# Measured 24 Dec 2026 with 60 sentences of up to eight words, wrong words
+# (and empty ones) before and after: zeros 26 % (6) -> 9 % (0), a quiet room
+# 46 % (13) -> 8 % (0), a loud one 17 % -> 13 %; without any silence 9 %.
+# A silence inside is left alone: made shorter, 11 % became 15 %. So are the
+# pieces of a take decoded while it runs (transcribe_part): no better there.
+_EDGE_S = 0.25          # so much stays before and behind the words
+_EDGE_FRAME_S = 0.02
+_EDGE_LEVEL = 0.015     # of the loudest 0.2 s: a soft first sound is louder than that
+
+
+def edges(audio: np.ndarray) -> tuple:
+    """(from, to): the samples of audio (float32, one dimension) that hold the words, with a little silence around them."""
+    frame = int(_EDGE_FRAME_S * TARGET_SR)
+    n = len(audio) // frame
+    if n * _EDGE_FRAME_S <= 2 * _EDGE_S:
+        return 0, len(audio)
+    rms = np.sqrt((audio[:n * frame].reshape(n, frame).astype(np.float64) ** 2).mean(axis=1))
+    loud = float(np.sort(rms)[-10:].mean())
+    heard = np.flatnonzero(rms > max(_EDGE_LEVEL * loud, min(_FLOOR_RISE * float(np.percentile(rms, 10)), 0.2 * loud)))
+    if loud <= 0 or not len(heard):
+        return 0, len(audio)
+    edge = int(_EDGE_S * TARGET_SR)
+    return max(0, int(heard[0]) * frame - edge), min(len(audio), (int(heard[-1]) + 1) * frame + edge)
+
+
 # Pauses: stretches that are quiet compared with the speech of the same
 # recording. Measured with 35 s, 2 min and 5 min of dictation: pieces of about
 # 15 s cut in such pauses decode with no more wrong words than one pass, and
@@ -435,9 +523,11 @@ def get_recognizer(num_threads: int = DEFAULT_THREADS) -> LocalRecognizer:
     """
     global _instance
     with _instance_lock:
+        wants = _hinted and bool(MODELS[_current].get("hints"))
         if (_instance is None or _instance.num_threads != num_threads
-                or getattr(_instance, "model", _current) != _current):
-            _instance = LocalRecognizer(num_threads)        # the model in use (select)
+                or getattr(_instance, "model", _current) != _current or wants and not getattr(_instance, "asked_hints", True)):
+            _instance = LocalRecognizer(num_threads, hinted=wants)        # the model in use (select)
+            _instance.asked_hints = wants
         return _instance
 
 

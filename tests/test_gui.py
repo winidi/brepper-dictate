@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import QApplication  # noqa: E402
 import core  # noqa: E402
 import gui  # noqa: E402
 import history  # noqa: E402
+import pc_place  # noqa: E402
 import pie  # noqa: E402
 import wm  # noqa: E402
 from pynput import keyboard  # noqa: E402
@@ -86,11 +87,14 @@ class FakeStream:
 
 
 class FakeRecorder(core.Recorder):
-    def start(self):
-        with self.lock:
-            if self._take is None:
-                speech = (np.sin(np.linspace(0, 400 * np.pi, 16000)) * 8000).astype(np.int16).reshape(-1, 1)
-                self._take = (FakeStream(), [speech])
+    opened, bluetooth = 0, False
+
+    def by_bluetooth(self):
+        return self.bluetooth
+
+    def _open(self):
+        self.opened += 1
+        return FakeStream(), [(np.sin(np.linspace(0, 400 * np.pi, 16000)) * 8000).astype(np.int16).reshape(-1, 1)]
 
 
 class FakeListener:
@@ -114,6 +118,8 @@ def window(app, monkeypatch, tmp_path):
     monkeypatch.setattr(core, "load_config", lambda: dict(cfg))
     monkeypatch.setattr(core, "save_config", lambda c: None)
     monkeypatch.setattr(gui, "_make_listener", lambda *a, **kw: FakeListener())
+    # The watch of the page in front would ask the real Trail server (tests/test_page_watch.py has its own).
+    monkeypatch.setattr(gui.MainWindow, "_start_page_watch", lambda self: None)
     # The tests move the pointer by mouse counts; the real pointer is a test of its own.
     monkeypatch.setattr(gui.pie, "follows_pointer", lambda: False)
     # The tests press and let go in no time: no press counts as a tap here,
@@ -124,7 +130,7 @@ def window(app, monkeypatch, tmp_path):
     monkeypatch.setattr(core, "type_text", lambda text, app="", method="paste": typed.append(text))
     transcribed = []
 
-    def fake_transcribe(audio, c):
+    def fake_transcribe(audio, c, **kw):
         transcribed.append(len(audio))
         return "Hallo Welt, das ist ein Test."
     monkeypatch.setattr(core, "transcribe", fake_transcribe)
@@ -498,8 +504,11 @@ def test_every_ui_string_has_a_german_translation():
     root = Path(gui.__file__).parent
     missing = []
     for name in ("gui.py", "core.py", "polish.py", "history.py", "pie.py", "bot.py", "answer.py", "updater.py",
+                 "spot_window.py", "trail_client.py",
                  "claude_code.py", "person_bot.py", "store_consent.py", "phone_dialog.py", "welcome.py",
-                 "skills.py", "skills_dialog.py", "webhook.py", "webhook_import.py", "webhook_dialog.py"):
+                 "skills.py", "skills_dialog.py", "webhook.py", "webhook_import.py", "webhook_dialog.py",
+                 "mail_draft.py", "mail_ways.py", "mail_card.py", "claude_mail.py",
+                 "fetch.py", "loads.py", "this_pc.py"):
         for n in ast.walk(ast.parse((root / name).read_text(encoding="utf-8"))):
             if (isinstance(n, ast.Call) and getattr(n.func, "id", "") == "tr" and n.args
                     and isinstance(n.args[0], ast.Constant) and n.args[0].value not in i18n.DE):
@@ -1238,10 +1247,11 @@ def test_the_outer_arc_picks_how_long_the_bot_thinks(window, app, monkeypatch):
         w.close()
 
 
-def test_settings_have_five_pages_with_the_rare_knobs_under_advanced(app):
+def test_settings_have_six_pages_with_the_rare_knobs_under_advanced(app):
     dlg = gui.SettingsDialog(dict(core.DEFAULT_CONFIG))
     assert [dlg.tabs.tabText(i) for i in range(dlg.tabs.count())] == [
-        gui.tr("General"), gui.tr("Circle"), gui.tr("Written text"), gui.tr("Bot"), gui.tr("Advanced")]
+        gui.tr("General"), gui.tr("Circle"), gui.tr("Written text"), gui.tr("Bot"),
+        "Recall && Do it", gui.tr("Advanced")]
     advanced = dlg.tabs.widget(dlg.TAB_ADVANCED).widget()
     for w in (dlg.threshold_box, dlg.paste_key_box, dlg.local_threads_box, dlg.pl_timeout_box,
               dlg.pl_profiles_edit):
@@ -1412,23 +1422,25 @@ def test_first_start_walks_through_the_pages(app):
 
 
 def test_main_window_welcomes_when_nothing_can_recognise_speech(window, monkeypatch):
-    """First start: the three steps of welcome.py; "Set it up myself"
-    leads to the whole set-up as before."""
+    """First start: the set-up (welcome.py); "I'd rather set everything up
+    myself" leads to the whole set-up as before."""
     import welcome
     calls = []
     monkeypatch.setattr(window, "open_settings", lambda **kw: calls.append(kw))
 
     def chose(way):
         def run(dlg):
+            calls.append(dlg.page())
             dlg.choice = way
             return gui.QDialog.DialogCode.Accepted
         return run
-    monkeypatch.setattr(welcome.WelcomeDialog, "exec", chose(welcome.USE_LOCAL))
+    monkeypatch.setattr(core, "provider_key", lambda cfg: "")
+    monkeypatch.setattr(welcome.WelcomeDialog, "exec", chose(""))
     window.first_run()
-    assert calls == []
+    assert calls == ["hello"]
     monkeypatch.setattr(welcome.WelcomeDialog, "exec", chose(welcome.USE_ADVANCED))
     window.first_run()
-    assert calls == [{"guided": True}]
+    assert calls == ["hello", "hello", {"guided": True}]
 
 
 def test_every_question_gets_its_own_window_headed_with_where_it_was_asked(window, app, monkeypatch):
@@ -3398,7 +3410,7 @@ def test_resting_on_a_tile_opens_its_circle_and_leaving_it_brings_the_circle_bac
     assert window._pie_modes[0]["id"] == "tile:Mail"
     where["pos"] = QPoint(c.x(), c.y() - 120)                        # once more ...
     window._pie_tick()
-    window._tile_since -= gui.pie.TILE_DWELL
+    window._tile_since -= gui.pie.TILE_DWELL + 0.1
     window._pie_tick()
     t = QPoint(window._pie.centre)
     where["pos"] = QPoint(t.x(), t.y() - 120)                        # ... onto Email in the tile
@@ -3530,7 +3542,12 @@ def test_skills_are_read_from_their_folders(tmp_path):
     _skill(tmp_path, ".hermes/skills/email/inbox", "---\nname: inbox\ndescription: Mail.\n---\n")
     _skill(tmp_path, ".hermes/skills/.archive/old", "---\nname: old\ndescription: gone\n---\n")
     _skill(tmp_path, "elsewhere/linked", "---\nname: linked\ndescription: In from elsewhere.\n---\n")
-    (tmp_path / ".hermes" / "skills" / "linked").symlink_to(tmp_path / "elsewhere" / "linked")
+    link, there = tmp_path / ".hermes" / "skills" / "linked", tmp_path / "elsewhere" / "linked"
+    try:
+        link.symlink_to(there)
+    except OSError:                     # Windows allows that to administrators only; a junction does the same for a folder
+        import _winapi
+        _winapi.CreateJunction(str(there), str(link))
     assert skills.claude_skills(tmp_path) == [
         {"name": "docx", "description": "Word files, made and read.", "category": ""},
         {"name": "mail-triage", "description": "Sort the inbox.", "category": ""},
@@ -4085,7 +4102,7 @@ def test_a_webhook_copied_becomes_an_entry_by_letting_go_on_an_empty_place_and_s
     import pie
     notes = []
     monkeypatch.setattr(gui.core, "notify", lambda text, *a, **kw: notes.append(text))
-    base = "http://192.168.0.223:8123/api/webhook/"
+    base = "http://192.168.1.20:8123/api/webhook/"
     window.cfg.update(polish_enabled=True, pie_count=4, pie_slots=["builtin:clean", "", "tile:Smart Home", ""],
                       polish_modes=[{"name": "Haus", "instructions": "", "target": "webhook", "output": "quiet",
                                      "webhook": HOOK}],
@@ -4483,6 +4500,59 @@ def test_a_click_while_the_card_shows_picks_no_place_unseen(window, app, monkeyp
     assert window._pie_lock is None
 
 
+def test_a_click_into_the_card_opens_the_words_to_edit_and_learns_the_corrected_ones(window, app, monkeypatch):
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    where, live, got = _circle_with_live_text(window, monkeypatch)
+    monkeypatch.setattr(core, "transcribe", lambda audio, c, **kw: "Ich teste gerade Rapper auf Linux.")
+    notes = []
+    monkeypatch.setattr(core, "notify", lambda msg, **kw: notes.append(msg))
+    monkeypatch.setattr(window, "_active_wid", lambda: 4711)
+    back = []
+    monkeypatch.setattr(window, "_focus_back", lambda wid: back.append(wid))
+    window.cfg["vocabulary"] = "Parakeet"
+    window._on_live_text("Ich teste gerade Rapper")
+    rest(window)
+    assert window._live_card.isVisible()
+    window.on_click()                                             # into the card
+    assert window._edit_take and window._live_card.edit
+    window.on_release()
+    assert wait_for(lambda: window._edit_card is not None and window._edit_card.isVisible(), app)
+    card = window._edit_card
+    assert card.edit.toPlainText() == "Ich teste gerade Rapper auf Linux." and window.typed == []
+    assert not window._live_card.edit                             # the next take's card starts plain
+    card.edit.setPlainText("Ich teste gerade Brepper auf Linux.")
+    QTest.keyClick(card.edit, Qt.Key.Key_Return)
+    assert not card.isVisible()
+    assert wait_for(lambda: window.typed, app)
+    assert "Brepper" in window.typed[0] and "Rapper" not in window.typed[0] and back == [4711]
+    assert window.cfg["vocabulary"].splitlines() == ["Parakeet", "Rapper -> Brepper"]
+    assert notes == ["Learnt for next time: Rapper → Brepper"]
+
+
+def test_escape_in_the_edit_card_throws_the_words_away(window, app, monkeypatch):
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    where, live, got = _circle_with_live_text(window, monkeypatch)
+    window._on_live_text("Schon etwas gesagt.")
+    rest(window)
+    window.on_click()
+    window.on_release()
+    assert wait_for(lambda: window._edit_card is not None and window._edit_card.isVisible(), app)
+    QTest.keyClick(window._edit_card.edit, Qt.Key.Key_Escape)
+    app.processEvents()
+    assert not window._edit_card.isVisible() and window._editing is None and window.typed == []
+
+
+def test_without_a_click_into_the_card_the_words_go_out_as_ever(window, app, monkeypatch):
+    where, live, got = _circle_with_live_text(window, monkeypatch)
+    window._on_live_text("Schon etwas gesagt.")
+    rest(window)
+    window.on_release()
+    assert wait_for(lambda: window.typed, app)
+    assert window._edit_card is None
+
+
 def test_resting_before_any_text_shows_the_card_as_soon_as_text_comes(window, app, monkeypatch):
     where, live, got = _circle_with_live_text(window, monkeypatch)
     rest(window)
@@ -4565,7 +4635,7 @@ def test_the_card_shows_in_a_tiles_circle_and_the_release_takes_its_entry(window
     c = QPoint(window._pie.centre)
     where["pos"] = QPoint(c.x(), c.y() - 120)                             # onto the tile at 12 o'clock
     window._pie_tick()
-    window._tile_since -= gui.pie.TILE_DWELL
+    window._tile_since -= gui.pie.TILE_DWELL + 0.1
     window._pie_tick()
     assert window._tile is not None
     window._on_live_text("Bitte an alle.")
@@ -4583,3 +4653,402 @@ def test_the_card_shows_in_a_tiles_circle_and_the_release_takes_its_entry(window
     window.on_release()
     assert wait_for(lambda: window.typed, app)
     assert window.typed == ["[mail] Hallo Welt. "]
+
+
+# --- "Do it": its key, and the press that stops it -------------------------------
+
+class Working:
+    """The client of a task: at work until it is stopped."""
+    response_id = ""
+    steps = ()
+
+    def __init__(self, typing=False):
+        self.stopped = threading.Event()
+        self.desk = types.SimpleNamespace(watch=types.SimpleNamespace(_own=int(typing), _quiet_until=0.0))
+
+    def cancel(self):
+        self.stopped.set()
+
+
+@pytest.fixture
+def doing(window, monkeypatch):
+    """window with "Do it" switched on; doing.at_work(...) makes a task."""
+    window.cfg.update(pc_enabled=True, do_agreed=True)
+    monkeypatch.setattr(pc_place, "WINDOWS", True)          # (elsewhere a touch always ends a task)
+    monkeypatch.setattr(pie, "use_overlay", lambda: False)
+    monkeypatch.setattr(window, "_pie_show", lambda *a, **kw: None)
+
+    def at_work(**kw):
+        win = window._new_answer_window("pc")
+        win.streaming, win.client = True, Working(**kw)
+        return win
+    window.at_work = at_work
+    yield window
+    for win in list(window._answers):
+        win.streaming = False
+        win.close()
+
+
+def test_what_is_said_on_do_it_is_done_and_not_typed(window, monkeypatch):
+    window.cfg["pc_enabled"] = True
+    got = []
+    monkeypatch.setattr(window.assist, "instant", lambda text, front=None: got.append((text, front)))
+    monkeypatch.setattr(window, "on_ask_bot", lambda *a, **kw: None)
+    window._press_wid = 42
+    window._use_words("Trag Ada Lovelace ins Formular ein", 2.0, ("brave", "Formular"), pie.assist_entry(window.cfg, pie.PC_ID))
+    assert got == [("Trag Ada Lovelace ins Formular ein", 42)] and window.typed == []
+
+
+def test_words_for_a_question_that_waits_are_no_command(doing, monkeypatch):
+    asked, done = [], []
+    monkeypatch.setattr(doing.assist, "instant", lambda text, front=None: done.append(text))
+    doing.bridge.ask_bot.disconnect()
+    doing.bridge.ask_bot.connect(lambda question, *a: asked.append(question))
+    win = doing.at_work()
+    monkeypatch.setattr(win, "open_question", lambda: {"approve": {}})
+    doing._assist_words(pie.assist_entry(doing.cfg, pie.PC_ID), "Nein, lass das")
+    assert asked == ["Nein, lass das"] and done == []
+    monkeypatch.setattr(win, "open_question", lambda: None)
+    doing._assist_words(pie.assist_entry(doing.cfg, pie.PC_ID), "Lauter")
+    assert done == ["Lauter"]
+
+
+@pytest.mark.parametrize("on_touch", ["go_on", "stop"])
+def test_a_tap_on_the_hotkey_stops_the_task_and_does_nothing_else(doing, app, monkeypatch, on_touch):
+    monkeypatch.setattr(gui, "TAP_S", 0.3)
+    doing.cfg.update(mode="ptt", pc_on_touch=on_touch)
+    win = doing.at_work()
+    doing.on_press()
+    doing.on_release()
+    assert win.client.stopped.wait(5)
+    assert not doing.recording_active and not doing.paused
+    win.streaming = False
+    doing.on_press()                    # soon after: no second tap of a pause, it records as ever
+    assert doing.recording_active and not doing.paused
+    doing._discard_take()
+
+
+def test_held_on_the_hotkey_stops_the_task_and_takes_what_is_said_next(doing, app):
+    doing.cfg.update(mode="ptt", pc_on_touch="stop")
+    win = doing.at_work()
+    doing.on_press()
+    assert win.client.stopped.wait(5) and doing.recording_active
+    doing._discard_take()
+
+
+def test_in_toggle_mode_the_press_that_stops_begins_no_recording(doing, app):
+    doing.cfg.update(mode="toggle", pc_on_touch="stop")
+    win = doing.at_work()
+    doing.on_press()
+    assert win.client.stopped.wait(5) and not doing.recording_active and not doing.key_held
+
+
+@pytest.mark.parametrize("mode", ["ptt", "toggle"])
+def test_a_task_goes_on_while_they_dictate_or_copy_somewhere_else(doing, app, mode):
+    doing.cfg["mode"] = mode
+    win = doing.at_work()
+    doing.on_press()                                    # held to dictate
+    assert doing.recording_active and gui.pc_place.busy_speaking()
+    doing._discard_take()
+    doing.recording_active = doing.key_held = False
+    doing.on_press()                                    # Ctrl+C
+    doing.on_other_press()
+    doing.on_release()
+    assert not win.client.stopped.wait(0.1)
+    doing._discard_take()
+    doing.recording_active = False
+
+
+def test_the_key_of_do_it_stops_a_task_alone_not_for_a_capital_letter(doing, app):
+    win = doing.at_work()
+    doing.on_do_key_press()
+    doing.on_other_press()                              # Shift+a, typed somewhere else
+    doing.on_do_key_release()
+    assert not win.client.stopped.wait(0.1)
+    doing.on_do_key_press()                             # held alone: the next task is being said
+    doing._do_key_start(doing.press_time)
+    assert win.client.stopped.wait(5) and doing.recording_active
+    doing._discard_take()
+
+
+def test_esc_stops_a_task_wherever_it_is_pressed_and_only_the_person_can(doing, app, monkeypatch):
+    got = {}
+    monkeypatch.setattr(gui, "_make_listener", lambda on_press, on_release, *a, **kw: got.update(press=on_press) or FakeListener())
+    monkeypatch.setattr(gui.pc_place, "esc_alone", lambda: got.get("alone", True))
+    monkeypatch.setitem(gui.core.KEY_MAP, "ctrl", {"CTRL"})
+    doing.cfg["key"] = "ctrl"
+    win = doing.at_work()
+    doing.restart_listener()
+    before = gui.pc_place._touched[0]
+    got["press"](gui.ESC, True)                         # one the task pressed itself
+    got["alone"] = False
+    app.processEvents()
+    assert gui.pc_place._touched[0] == before
+    got["press"](gui.ESC)                               # Ctrl+Shift+Esc
+    app.processEvents()
+    assert not win.client.stopped.wait(0.1) and gui.pc_place._touched[0] > before
+    got["alone"] = True
+    got["press"](gui.ESC)
+    app.processEvents()
+    assert win.client.stopped.wait(5)
+
+
+@pytest.mark.parametrize("on_touch", ["go_on", "stop"])
+def test_esc_ends_every_task_also_one_that_waits_for_an_answer(doing, app, monkeypatch, on_touch):
+    got = {}
+    monkeypatch.setattr(gui, "_make_listener", lambda on_press, on_release, *a, **kw: got.update(press=on_press) or FakeListener())
+    monkeypatch.setattr(gui.pc_place, "esc_alone", lambda: True)
+    monkeypatch.setitem(gui.core.KEY_MAP, "ctrl", {"CTRL"})
+    doing.cfg.update(key="ctrl", pc_on_touch=on_touch)
+    works, presses, asks, recall = doing.at_work(), doing.at_work(typing=True), doing.at_work(), doing.at_work()
+    monkeypatch.setattr(asks, "open_question", lambda: {"approve": {}})
+    recall.backend = "recall"                           # an answer that is only read: Esc in another program leaves it alone
+    doing.restart_listener()
+    doing.recorder.start()                              # while they dictate, Esc is for the dictation
+    got["press"](gui.ESC)
+    app.processEvents()
+    assert not works.client.stopped.wait(0.1)
+    doing._discard_take()
+    got["press"](gui.ESC)
+    app.processEvents()
+    assert all(w.client.stopped.wait(5) for w in (works, presses, asks)) and not recall.client.stopped.is_set()
+
+
+def test_a_task_hears_from_the_keyboard_that_somebody_is_writing_until_they_speak(doing, app, monkeypatch):
+    got, letter = {}, type("Key", (), {"char": "a"})()
+    monkeypatch.setattr(gui, "_make_listener", lambda on_press, on_release, *a, **kw: got.update(press=on_press) or FakeListener())
+    monkeypatch.setattr(gui.pc_place, "_wrote", [0.0])
+    monkeypatch.setitem(gui.core.KEY_MAP, "ctrl", {"CTRL"})
+    monkeypatch.setitem(gui.core.KEY_MAP, "shift", {"SHIFT"})
+    monkeypatch.setattr(gui, "route_key", lambda *a: "tolerated")
+    doing.cfg.update(key="ctrl", do_key="shift")
+    doing.restart_listener()
+    for speaks in ("CTRL", "SHIFT"):
+        got["press"](letter, True)                      # a program types: that is nobody writing
+        assert not gui.pc_place._wrote[0]
+        got["press"](letter)
+        assert gui.pc_place._wrote[0] > 0
+        got["press"](speaks)
+        assert not gui.pc_place._wrote[0]
+
+
+def test_stop_said_to_do_it_ends_the_task_and_is_no_task_of_its_own(doing, app, monkeypatch):
+    asked, done = [], []
+    monkeypatch.setattr(doing.assist, "instant", lambda text, front=None: done.append(text))
+    doing.bridge.ask_bot.disconnect()
+    doing.bridge.ask_bot.connect(lambda question, *a: asked.append(question))
+    win = doing.at_work()
+    doing._assist_words(pie.assist_entry(doing.cfg, pie.PC_ID), "Stopp, bitte!")
+    app.processEvents()
+    assert win.client.stopped.wait(5) and asked == [] and done == []
+    win.streaming = False
+    doing._assist_words(pie.assist_entry(doing.cfg, pie.PC_ID), "Stopp")         # nothing at work: the music, perhaps
+    assert done == ["Stopp"]
+
+
+def test_words_on_their_way_into_a_window_are_known_until_they_are_there(doing, app, monkeypatch):
+    going = threading.Event()
+    monkeypatch.setattr(gui.core, "type_text", lambda *a, **kw: going.wait(5))
+    assert not gui.pc_place.busy_speaking()
+    doing.set_status("transcribing", "")
+    assert gui.pc_place.busy_speaking()
+    doing.on_transcribed("Hallo")
+    assert doing._status[0] == "ready" and gui.pc_place.busy_speaking()
+    going.set()
+    for t in doing._typers:
+        t.join(5)
+    assert not gui.pc_place.busy_speaking()
+
+
+def test_a_question_that_waits_is_answered_with_the_hotkey_not_stopped(doing, app, monkeypatch):
+    win = doing.at_work()
+    monkeypatch.setattr(win, "open_question", lambda: {"approve": {}})
+    doing.on_press()
+    assert doing.recording_active and not win.client.stopped.wait(0.1)
+    doing._discard_take()
+
+
+def test_the_keys_a_task_presses_itself_do_not_stop_it(doing, app):
+    win = doing.at_work(typing=True)
+    doing.on_press()                    # AltGr for an @: the test Brepper's hotkey
+    doing.on_release()
+    doing.on_do_key_press()             # Shift for a capital letter
+    assert not win.client.stopped.wait(0.1) and not doing.recording_active and not doing.key_held
+
+
+def test_the_key_of_do_it_records_with_the_circle_alone_and_sends_it_there(doing, app, monkeypatch):
+    sent, shown = [], []
+    monkeypatch.setattr(doing, "stop_and_transcribe", lambda mode=None: sent.append(mode))
+    monkeypatch.setattr(doing, "_pie_show", lambda ring, pos=None, title="", centre="": shown.append((ring, centre)))
+    monkeypatch.setattr(doing, "_active_wid", lambda: 77)
+    woken = []
+    monkeypatch.setattr(doing.assist, "get_ready", woken.append)
+    doing.on_do_key_press()
+    assert not doing.recording_active and not woken  # not yet: Shift for a capital letter is no task
+    doing._do_key_start(doing.press_time)            # held alone the moment (DO_KEY_WAIT_MS)
+    assert woken == [77]                             # the window it is about wakes while the task is still being said
+    assert doing.recording_active and shown == [([], "Do it")] and doing._press_wid == 77
+    doing.on_do_key_release()
+    assert [m["id"] for m in sent] == [pie.PC_ID] and not doing.recording_active and not doing.key_held
+
+
+def test_resting_on_do_it_wakes_the_window_once_and_a_mode_of_text_wakes_nothing(window, app, monkeypatch):
+    from PyQt6.QtCore import QPoint
+    where, woken = _real_pointer(monkeypatch, (500, 400)), []
+    monkeypatch.setattr(window.assist, "get_ready", woken.append)
+    monkeypatch.setattr(window, "_active_wid", lambda: 77)
+    window.cfg.update(mode="ptt", polish_enabled=True, pc_enabled=True, do_agreed=True, pie_count=4, pie_slots=[pie.PC_ID, "", "mode:Email", ""],
+                      polish_modes=[{"name": "Email", "instructions": "mail"}])
+    window.on_press()
+    for y, want in ((120, []), (-120, [77]), (120, [77]), (-120, [77])):
+        where["pos"] = window._pie.centre + QPoint(0, y)
+        window._pie_tick()
+        assert woken == want, y
+    window._pie_stop()
+    window._discard_take()
+
+
+def test_shift_for_a_capital_letter_or_a_click_is_no_task(doing, app, monkeypatch):
+    sent = []
+    monkeypatch.setattr(doing, "stop_and_transcribe", lambda mode=None: sent.append(mode))
+    doing.on_do_key_press()
+    doing.on_other_press()                           # the letter
+    doing._do_key_start(doing.press_time)
+    doing.on_do_key_release()
+    assert not doing.recording_active and sent == []
+    doing.on_do_key_press()
+    doing._do_key_start(doing.press_time)
+    doing._clicks = 1                                # Shift+click: marking, not a task
+    doing.on_do_key_release()
+    assert not doing.recording_active and sent == [] and not doing.key_held
+
+
+def test_what_is_said_while_the_key_goes_down_is_recorded_too(doing, app):
+    ear = doing.recorder
+    doing.on_do_key_press()
+    first = ear._early
+    assert first is not None and not ear.recording and not doing.recording_active        # open, and still no take: Escape and the arrows mean what they did
+    doing._do_key_start(doing.press_time)
+    assert ear._take is first and ear._early is None and ear.opened == 1
+    doing._discard_take()
+    doing.recording_active = doing.key_held = doing._do_key_down = False
+    doing.on_press()                                    # the hotkey: the microphone first, then the look at the windows
+    assert ear.recording and ear._early is None and ear.opened == 2
+    doing._discard_take()
+
+
+@pytest.mark.parametrize("how", ["let go", "a letter", "typing", "bluetooth", "no model"])
+def test_the_microphone_does_not_stay_open_without_a_take(doing, app, monkeypatch, how):
+    ear = doing.recorder
+    if how == "typing":
+        doing._typed_at = time.monotonic()              # Shift for the next capital letter: not even for a moment
+    ear.bluetooth = how == "bluetooth"                  # there it would turn their music into a telephone call
+    doing.on_do_key_press()
+    assert ear.opened == (how not in ("typing", "bluetooth"))
+    if how == "let go":
+        doing.on_do_key_release()
+    elif how == "a letter":
+        doing.on_other_press()
+    elif how == "no model":
+        monkeypatch.setattr(core, "provider_key", lambda cfg: "")
+        monkeypatch.setattr(doing, "_loading_text", lambda: "")
+    if how not in ("typing", "bluetooth"):
+        doing._do_key_start(doing.press_time)
+    assert ear._early is None and not ear.recording and not doing.recording_active
+
+
+@pytest.mark.parametrize("name, is_one", [("Headset (WH-1000XM4 Hands-Free ", True), ("Headset (Buds)", True), ("Mikrofon (HyperX Cloud III S Wi", False), ("Microphone (USB Headset)", False), ("", False)])
+def test_a_bluetooth_headset_is_known_by_its_name(monkeypatch, name, is_one):
+    monkeypatch.setattr(core.sd, "query_devices", lambda kind=None: {"name": name})
+    assert core.Recorder.by_bluetooth() is is_one
+
+
+def test_a_click_before_the_key_is_no_typing():
+    assert gui.is_mouse(("mouse", "right")) and gui.is_mouse(types.SimpleNamespace(code=0x111)) and not gui.is_mouse("a") and not gui.is_mouse(types.SimpleNamespace(code=30))
+
+
+def test_a_tap_on_the_key_of_do_it_stops_the_task(doing, app):
+    win = doing.at_work()
+    doing.on_do_key_press()
+    doing.on_do_key_release()
+    assert win.client.stopped.wait(5) and not doing.key_held and not doing.recording_active
+
+
+@pytest.fixture
+def lesson_runs(doing):
+    """A lesson (pc_show.py) waits for the person in an answer window."""
+    import lesson
+    win, told = doing.at_work(), []
+    one = types.SimpleNamespace(c=win.client, hear=lambda kind: told.append(kind) or True)
+    lesson.begin(one)
+    yield win, told
+    lesson.end(one)
+
+
+@pytest.mark.parametrize("on_touch", ["go_on", "stop"])
+def test_a_lesson_goes_on_while_they_say_something_to_it(doing, app, lesson_runs, on_touch):
+    win, told = lesson_runs
+    doing.cfg.update(mode="ptt", pc_on_touch=on_touch)
+    doing.on_do_key_press()                             # the key of "Do it", held
+    doing._do_key_start(doing.press_time)
+    assert doing.recording_active and not win.client.stopped.wait(0.1)
+    doing._discard_take()
+    doing.recording_active = doing.key_held = doing._do_key_down = False
+    doing.on_press()                                    # the hotkey, held
+    assert doing.recording_active and not win.client.stopped.wait(0.1)
+    doing._discard_take()
+    doing.recording_active = doing.key_held = False
+    doing.on_do_key_press()                             # and a tap alone still ends it
+    doing.on_do_key_release()
+    assert win.client.stopped.wait(5)
+
+
+@pytest.mark.parametrize("place", [pie.PC_ID, pie.RECALL_ID])
+def test_words_for_a_lesson_open_no_window(doing, lesson_runs, place):
+    asked = []
+    doing.bridge.ask_bot.disconnect()
+    doing.bridge.ask_bot.connect(lambda question, *a: asked.append(question))
+    doing._assist_words({"id": place}, "Ich finde es nicht")
+    assert lesson_runs[1] == ["again"] and asked == []
+
+
+def test_what_is_written_into_the_window_of_a_lesson(doing, lesson_runs):
+    win, told = lesson_runs
+    win.queue("Wo denn?")
+    assert told == ["again"] and not win._queued
+    win.queue("Wie wird das Wetter?")                   # something else: the lesson ends, then it is asked
+    assert told == ["again", "end"] and win._queued == "Wie wird das Wetter?"
+
+
+def test_the_key_of_do_it_is_routed_apart_from_the_hotkey(doing, app, monkeypatch):
+    got = {}
+    monkeypatch.setattr(gui, "_make_listener", lambda on_press, on_release, *a, **kw:
+                        got.update(press=on_press, release=on_release) or FakeListener())
+    monkeypatch.setitem(gui.core.KEY_MAP, "ctrl", {"CTRL"})        # pynput's keys are stand-ins here
+    monkeypatch.setitem(gui.core.KEY_MAP, "shift", {"SHIFT"})
+    events = []
+    doing.bridge.do_key_press.connect(lambda: events.append("do down"))
+    doing.bridge.do_key_release.connect(lambda: events.append("do up"))
+    doing.bridge.hotkey_press.connect(lambda: events.append("hotkey"))
+    doing.cfg.update(key="ctrl", do_key="shift")
+    doing.restart_listener()
+    got["press"]("SHIFT")
+    got["release"]("SHIFT")
+    got["press"]("CTRL")
+    app.processEvents()
+    assert events == ["do down", "do up", "hotkey"]
+    doing.cfg.update(pc_enabled=False)                    # switched off: at once Shift is Shift
+    events.clear()
+    got["press"]("SHIFT")
+    app.processEvents()
+    assert "do down" not in events
+
+
+def test_yes_said_to_do_it_answers_its_question(window, monkeypatch):
+    win = window._new_answer_window("pc")
+    asked = []
+    monkeypatch.setattr(win, "said", lambda text: asked.append(text) or True)
+    monkeypatch.setattr(window, "_ask", lambda *a, **kw: asked.append("a new task"))
+    window.on_ask_bot("Ja, bitte.", backend="pc")
+    assert asked == ["Ja, bitte."]
+    win.close()

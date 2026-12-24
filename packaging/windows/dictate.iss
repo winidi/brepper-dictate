@@ -48,9 +48,9 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher=winidi
-AppPublisherURL=https://github.com/winidi/dictate
-AppSupportURL=https://github.com/winidi/dictate/issues
-AppUpdatesURL=https://github.com/winidi/dictate/releases
+AppPublisherURL=https://github.com/winidi/brepper-dictate
+AppSupportURL=https://github.com/winidi/brepper-dictate/issues
+AppUpdatesURL=https://github.com/winidi/brepper-dictate/releases
 VersionInfoVersion={#NumVersion}
 VersionInfoProductName=Brepper Dictate
 VersionInfoDescription=Brepper Dictate Setup
@@ -88,8 +88,24 @@ ShowLanguageDialog=auto
 LanguageDetectionMethod=uilanguage
 
 [Languages]
-Name: "de"; MessagesFile: "compiler:Languages\German.isl"
-Name: "en"; MessagesFile: "compiler:Default.isl"
+; The notice (free, at your own risk, two parts are a beta) stands where other
+; programs show their license: it is agreed to before anything is installed.
+; A silent run (the in-app updater) skips it; the program says it there where
+; "Do it" and Recall are switched on.
+Name: "de"; MessagesFile: "compiler:Languages\German.isl"; LicenseFile: "notice.de.txt"
+Name: "en"; MessagesFile: "compiler:Default.isl"; LicenseFile: "notice.en.txt"
+
+[Messages]
+de.WizardLicense=Kurz lesen
+en.WizardLicense=Please read this
+de.LicenseLabel=Was du vorher wissen solltest.
+en.LicenseLabel=What you should know first.
+de.LicenseLabel3=Lies das bitte kurz. Zum Installieren musst du einverstanden sein.
+en.LicenseLabel3=Please read this. To install Brepper you have to agree.
+de.LicenseAccepted=Ich habe das gelesen und bin &einverstanden
+en.LicenseAccepted=I have read this and I &agree
+de.LicenseNotAccepted=&Nicht einverstanden
+en.LicenseNotAccepted=I do &not agree
 
 [CustomMessages]
 de.AutostartTask=Brepper Dictate beim Anmelden automatisch starten

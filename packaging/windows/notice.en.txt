@@ -1,0 +1,15 @@
+﻿Before you start
+
+Brepper is free. You use it at your own risk and without warranty.
+
+Two parts are still a beta: "Do it" and Recall. Both are off until you switch them on.
+
+- "Do it" clicks and types on your computer for you. It can be wrong. Watch it, and check what matters, above all emails, numbers and files. Esc stops it.
+- Recall remembers the text of the web pages you read. It is kept in a file on this computer that is not encrypted.
+
+Speech recognition mishears things, too. Read a text before you send it. Always have a backup of important files.
+
+As far as the law allows, the author is not liable for damage that comes from using Brepper, for example lost data or messages sent by mistake.
+
+Brepper is free software under the GNU AGPL 3.0. The disclaimer is in sections 15 and 16:
+https://github.com/winidi/brepper-dictate/blob/main/LICENSE

@@ -91,6 +91,13 @@ def card_css(selector: str, background: str = "") -> str:
             f" border-radius: {RADIUS['panel']}px; }}")
 
 
+def glass_css(selector: str) -> str:
+    """The panel Brepper speaks from: a little light falls on it from above."""
+    return (f"{selector} {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #20263A, stop:.35 {SURFACE}, stop:1 #141824);"
+            f" border: 1px solid {LINE_STRONG};"
+            f" border-radius: {RADIUS['panel'] + 2}px; }}")
+
+
 def palette() -> QPalette:
     p = QPalette()
     roles = {
@@ -145,6 +152,11 @@ ICONS = {
                'stroke-linecap="round" stroke-linejoin="round"/>'),
     "check": (16, '<path d="M4 8.4 L6.8 11 L12 5.2" fill="none" stroke="{c}" stroke-width="2" '
                   'stroke-linecap="round" stroke-linejoin="round"/>'),
+    "close": (16, '<path d="M4 4 L12 12 M12 4 L4 12" fill="none" stroke="{c}" stroke-width="1.6" stroke-linecap="round"/>'),
+    "away": (16, '<line x1="4" y1="11.5" x2="12" y2="11.5" stroke="{c}" stroke-width="1.6" stroke-linecap="round"/>'),
+    "sound": (16, '<path d="M2.5 6.2 L4.8 6.2 L8 3.4 L8 12.6 L4.8 9.8 L2.5 9.8 Z" fill="{c}" stroke="{c}" stroke-width="1" stroke-linejoin="round"/>'
+                  '<path d="M10.4 5.8 A3.2 3.2 0 0 1 10.4 10.2 M12.3 4 A5.8 5.8 0 0 1 12.3 12" fill="none" stroke="{c}" stroke-width="1.4" stroke-linecap="round"/>'),
+    "stop": (16, '<rect x="4" y="4" width="8" height="8" rx="2" fill="{c}"/>'),
     "dot": (16, '<circle cx="8" cy="8" r="3.6" fill="{c}"/>'),
     "copy": (16, '<rect x="5.5" y="5.5" width="8" height="8" rx="2" fill="none" stroke="{c}" stroke-width="1.5"/>'
                  '<path d="M10.5 3.5 H4.5 a1.5 1.5 0 0 0 -1.5 1.5 V10.5" fill="none" stroke="{c}" stroke-width="1.5" '
@@ -494,3 +506,10 @@ def dark_title_bars(app, set_attribute=None):
         app._dark_title_bars = _DarkTitleBars(app, set_attribute)
         app.installEventFilter(app._dark_title_bars)
     return app._dark_title_bars
+
+
+def plain_tip(text) -> str:
+    """A tool tip that shows the text as it is. Qt reads markup in tool tips,
+    and a page's title or a window's may hold some: a picture named in it as
+    file://server/... would be fetched by pointing at the text."""
+    return Qt.convertFromPlainText(text) if text else ""

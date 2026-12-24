@@ -1,0 +1,15 @@
+﻿Bevor es losgeht
+
+Brepper ist kostenlos. Du benutzt es auf eigene Gefahr und ohne Gewähr.
+
+Zwei Teile sind noch Beta: „Mach es“ und Recall. Beide sind aus, bis du sie einschaltest.
+
+- „Mach es“ klickt und tippt für dich an deinem Computer. Es kann sich irren. Schau ihm zu und prüfe, was wichtig ist, vor allem E-Mails, Zahlen und Dateien. Mit Esc hältst du es an.
+- Recall merkt sich den Text der Webseiten, die du liest. Er liegt unverschlüsselt in einer Datei auf diesem Computer.
+
+Auch die Spracherkennung verhört sich. Lies einen Text, bevor du ihn abschickst. Von wichtigen Dateien solltest du immer eine Sicherung haben.
+
+Soweit das Gesetz es erlaubt, haftet der Autor nicht für Schäden, die durch die Benutzung entstehen, zum Beispiel für verlorene Daten oder falsch gesendete Nachrichten.
+
+Brepper ist freie Software unter der GNU AGPL 3.0. Der Haftungsausschluss steht dort in den Abschnitten 15 und 16:
+https://github.com/winidi/brepper-dictate/blob/main/LICENSE

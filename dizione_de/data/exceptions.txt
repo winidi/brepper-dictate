@@ -1,0 +1,112 @@
+# German pronunciation overrides for common loanwords, modern tech terms, and tricky entries.
+email          ˈiː m eː l
+emails         ˈiː m eː l s
+e-mail         ˈiː m eː l
+e-mails        ˈiː m eː l s
+podcast        p ˈɔ t k aː s t
+podcasts       p ˈɔ t k aː s t s
+bitcoin        b ˈɪ t k ˌɔɪ n
+bitcoins       b ˈɪ t k ˌɔɪ n s
+ethereum       eː t ˈeː ʁ e u m
+software       z ˈɔ f t v ˌɛː ɐ
+hardware       h ˈaː ɐ t v ˌɛː ɐ
+smartphone     s m ˈaː ɐ t f oː n
+smartphones    s m ˈaː ɐ t f oː n s
+streaming      s t ʁ ˈiː m ɪ ŋ
+download       d ˈaʊ n l oː t
+downloads      d ˈaʊ n l oː t s
+upload         ˈa p l oː t
+update         ˈa p d ˌeː t
+updates        ˈa p d ˌeː t s
+upgrade        ˈa p ɡ ʁ ˌeː t
+online         ˈɔ n l aɪ n
+offline        ˈɔ f l aɪ n
+website        v ˈɛ p z aɪ t
+websites       v ˈɛ p z aɪ t s
+homepage       h ˈoː m p eː tʃ
+newsletter     n j ˈuː s l ˌɛ t ɐ
+browser        b ʁ ˈaʊ z ɐ
+server         z ˈøː ɐ v ɐ
+router         ʁ ˈuː t ɐ
+wlan           v ˈeː l aː n
+bluetooth      b l ˈuː t uː s
+wifi           v ˈaɪ f aɪ
+openai         ˈoː p ə n eː ˈaɪ
+chatgpt        tʃ ˈɛ t dʒ iː p iː t ˈiː
+youtube        j ˈuː t j uː p
+google         ɡ ˈuː ɡ ə l
+whatsapp       v ˈɔ t s ɛ p
+iphone         ˈaɪ f oː n
+ipad           ˈaɪ p ɛ t
+windows        v ˈɪ n d oː s
+linux          l ˈiː n ʊ k s
+python         p ˈaɪ s ɔ n
+github         ɡ ˈɪ t h a p
+nvidia         ɛ n v ˈiː d i a
+ki             k aː ˈiː
+ai             eː ˈaɪ
+eu             eː ˈuː
+usa            uː ɛ s ˈaː
+gmbh           ɡ eː ɛ m b eː h ˈaː
+euro           ˈɔɪ ʁ o
+cent           ts ˈɛ n t
+okay           o k ˈeː
+ok             o k ˈeː
+sorry          z ˈɔ ʁ i
+team           t ˈiː m
+teams          t ˈiː m s
+meeting        m ˈiː t ɪ ŋ
+feedback       f ˈiː t b ɛ k
+design         d i z ˈaɪ n
+startup        s t ˈaː ɐ t ˌa p
+startups       s t ˈaː ɐ t ˌa p s
+workshop       v ˈøː ɐ k ʃ ˌɔ p
+trailer        t ʁ ˈeː l ɐ
+feature        f ˈiː tʃ ɐ
+features       f ˈiː tʃ ɐ s
+cloud          k l ˈaʊ t
+app            ˈɛ p
+apps           ˈɛ p s
+chat           tʃ ˈɛ t
+story          s t ˈɔ ʁ i
+show           ʃ ˈoː
+cool           k ˈuː l
+covid          k ˈoː v ɪ t
+corona         k o ʁ ˈoː n a
+scp            ɛ s ts eː p ˈeː
+creepypasta    k ʁ ˈiː p i p ˌa s t a
+ät             ˈɛ t
+punkt          p ˈʊ ŋ k t
+
+kostet         k ˈɔ s t ə t
+kosten         k ˈɔ s t ə n
+kostete        k ˈɔ s t ə t ə
+tun            t ˈuː n
+tust           t ˈuː s t
+tut            t ˈuː t
+daten          d ˈaː t ə n
+hey            h ˈaɪ
+chance         ʃ ˈɑ̃ s ə
+chancen        ʃ ˈɑ̃ s ə n
+boeing         b ˈoː ɪ ŋ
+airbus         ˈɛː ɐ b ˌʊ s
+airlines       ˈɛː ɐ l ˌaɪ n s
+aircraft       ˈɛː ɐ k ʁ ˌaː f t
+eurofighter    ˈɔɪ ʁ o f ˌaɪ t ɐ
+eurofighters   ˈɔɪ ʁ o f ˌaɪ t ɐ s
+lockheed       l ˈɔ k h ˌiː t
+navy           n ˈeː v i
+force          f ˈɔ ʁ s
+spotify        s p ˈɔ t i f ˌaɪ
+space          s p ˈeː s
+mail           m ˈeː l
+mails          m ˈeː l s
+dr             d ˈɔ k t oː ɐ
+prof           p ʁ o f ˈɛ s oː ɐ
+mr             m ˈɪ s t ɐ
+mrs            m ˈɪ s ɪ s
+ms             m ˈɪ s
+st             z ˈa ŋ k t
+bzw            b ə ts ˈiː ʊ ŋ s v ˌaɪ z ə
+usw            ʊ n t z oː v ˈaɪ t ɐ
+ca             ts ˈɪ ʁ k a

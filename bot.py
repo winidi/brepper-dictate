@@ -664,6 +664,14 @@ class Cards(list):
     BotClient.stream between the pieces of the answer. cards.py shows them."""
 
 
+class More(str):
+    """The empty line after which an answer goes into detail: what stands before it answers by itself. The answer window
+    folds the rest, and only the first part is read aloud. Whoever does not know it gets an empty line."""
+
+    def __new__(cls):
+        return super().__new__(cls, "\n\n")
+
+
 class Approval:
     """Hermes asks before it runs something (a script, a command it counts
     as risky): what it would run, why it asks, and what names the question
@@ -705,8 +713,9 @@ def approval_card(asked: Approval) -> dict:
     """An Approval as a card with "Allow once" and "Deny"; the answer
     window sends the button's choice (answer_approval)."""
     fields = asked.fields()
-    return {"type": "approval", "uid": "hermes-approval-" + asked.request_id,
-            "title": tr("Hermes would like to run this"), "reason": asked.reason, "command": asked.command,
+    own = getattr(asked, "title", "")          # the PC control (pc_agent.py) asks in its own words
+    return {"type": "approval", "uid": "hermes-approval-" + asked.request_id, "own": bool(own),
+            "title": own or tr("Hermes would like to run this"), "reason": asked.reason, "command": asked.command,
             "actions": [{"label": tr("Allow once"), "approve": fields, "choice": "once"},
                         {"label": tr("Deny"), "approve": fields, "choice": "deny"}]}
 
@@ -862,6 +871,64 @@ class ThinkingFilter:
             self.held = text[len(text) - keep:]
             break
         return "".join(out)
+
+
+# "Do it" asks the bot for a fact about the user it fills in (doer.run ask).
+LOOKUP_PROMPT = (
+    "Brepper's \"Do it\" is filling in a form or page on the user's screen for the user and needs a fact about "
+    "the user. Look it up in what you know about the user (your memory, the user's own records and tools) and "
+    "answer with the value alone, on one line, without explanation. The question is always about the user, never "
+    "about you: \"you\", \"your\", \"my\", \"meine\", \"deine\" in it all mean the user. Several facts asked: each one you know as "
+    "label: value, separated by semicolons; unknown only for the ones you do not know. An address asked for "
+    "(delivery, billing, home) is the user's postal address unless the user keeps another. Several values for one "
+    "fact (two phone numbers): the one the user uses most, unless the question says which. Only look things up: never send, write, change or delete "
+    "anything, never browse or search the web, never open a browser or log in anywhere. Never give passwords, "
+    "PINs, card or bank account numbers. If you do not know it, answer exactly: unknown. Only part of it known, "
+    "or what you have looks incomplete or like a placeholder: the parts you know, unknown for the rest. Never "
+    "explain: the answer is typed into the form as it is."
+)
+
+
+def look_up(cfg, question: str, timeout: float = 60.0) -> str:
+    """The bot's answer to a question about the user, for "Do it" to fill
+    in: one line, "" when it gave none. A bot that wants to run something
+    and asks for approval first gets no approval: the lookup ends there.
+    Raises on HTTP and network errors."""
+    client = BotClient(cfg.get("bot_url") or "", cfg.get("bot_key") or "", cfg.get("bot_model") or "", "none")
+    messages = [{"role": "system", "content": LOOKUP_PROMPT},
+                {"role": "user", "content": f"About the user (not about you): {mine(question)}"}]
+    pieces = []
+    try:
+        for piece in client.stream(messages, timeout=(5, timeout)):
+            if isinstance(piece, Approval):
+                client.cancel()
+                break
+            if isinstance(piece, str):
+                pieces.append(piece)
+    finally:
+        client.cancel()
+    text = strip_thinking("".join(pieces))
+    text = re.sub(r"^```\w*\s*|\s*```$", "", text.strip()).strip()
+    text = " ".join(text.split())
+    if len(EXPLAINING.findall(text)) >= 4:     # sentences about the record, not values: nothing to type
+        return "unknown"
+    return text[:300]
+
+
+def mine(question: str) -> str:
+    """The question as the user asks it: "your address" is the user's, and
+    a bot asked about "your" address answers about itself."""
+    for yours, my in (("your", "my"), ("yours", "mine"), ("you", "I"), ("deine", "meine"), ("deinen", "meinen"),
+                      ("deinem", "meinem"), ("deiner", "meiner"), ("dein", "mein"), ("du", "ich"), ("dich", "mich"),
+                      ("dir", "mir")):
+        question = re.sub(rf"\b{yours}\b", lambda m, my=my: my.capitalize() if m.group()[0].isupper() else my,
+                          question)
+    return re.sub(r"\b([Aa])re I\b", lambda m: "Am I" if m.group(1) == "A" else "am I", question)
+
+
+# Words of a sentence that explains, which a name, an address or a number never holds.
+EXPLAINING = re.compile(r"\b(?:the|is|are|but|which|that|have|has|not|for|you|ist|sind|aber|nicht|eine|einen|habe|"
+                        r"hast|keine|für|dich|dir)\b", re.I)
 
 
 def strip_thinking(text: str) -> str:

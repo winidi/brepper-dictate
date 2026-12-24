@@ -52,10 +52,17 @@ def _plain_messages(messages) -> list:
     return out
 
 
-def clean_markdown(text: str, files=()) -> str:
+def clean_markdown(text: str, files=(), hits=()) -> str:
     """An answer's Markdown without the window's own picture links; a file's
-    link points at the file itself."""
+    link points at the file itself, a place Recall found at its page."""
     text = re.sub(r"\[\]\(brepper:[^)]*\)", "", _THUMB.sub("", text or ""))   # and the links that held them
+    text = re.sub(r"\u2003?\[[^\]]*\]\(brepper:(?:show|read)/\d+\)", "", text)    # Recall's buttons: the title's link does
+
+    def place(m):
+        n = int(m.group(1))
+        url = (hits[n].get("link") or hits[n].get("url") or "") if n < len(hits) else ""
+        return f"({url.replace('(', '%28').replace(')', '%29').replace(' ', '%20')})"
+    text = re.sub(r"\(brepper:place/(\d+)\)", place, text)
 
     def view(m):
         n = int(m.group(1))
@@ -63,7 +70,8 @@ def clean_markdown(text: str, files=()) -> str:
     return re.sub(r"\(brepper:view/(\d+)\)", view, text)
 
 
-def make(conv: dict, prefix: str, text: str, messages, response_id="", resume=None, files=(), now=None) -> dict:
+def make(conv: dict, prefix: str, text: str, messages, response_id="", resume=None, files=(), now=None,
+         hits=()) -> dict:
     """A conversation to save: conv is what the window knows of it (id,
     started, backend, model, reasoning, question, app, title, url)."""
     now = time.time() if now is None else now
@@ -71,8 +79,8 @@ def make(conv: dict, prefix: str, text: str, messages, response_id="", resume=No
                                            "app", "title", "url")}
     entry.update(
         updated=datetime.fromtimestamp(now).isoformat(timespec="seconds"),
-        prefix=clean_markdown(prefix, files),
-        text=clean_markdown(text, files),
+        prefix=clean_markdown(prefix, files, hits),
+        text=clean_markdown(text, files, hits),
         messages=_plain_messages(messages),
         response_id=response_id or "",
         resume=resume or None,
@@ -142,6 +150,34 @@ def delete(entry_id, path=None):
     with _lock:
         entries = _read(path)
         kept = [e for e in entries if e.get("id") != entry_id]
+        if len(kept) != len(entries):
+            _write(path, kept)
+
+
+def drop_backend(backend, host="", address="", since=None, path=None):
+    """Remove the conversations with one backend: Recall's quote what was
+    read, so they go when that is deleted. host: only those that name a page
+    of this site; address: that name this page; since (seconds): those of this
+    time."""
+    path = PATH if path is None else path
+    site = re.compile(r"://(?:[^/?#\s@]*@)?(?:[\w-]+\.)*" + re.escape(host.lower()) + r"(?![\w.-]*\w)") if host else None
+
+    def goes(e):
+        if e.get("backend") != backend:
+            return False
+        if site is None and not address and since is None:
+            return True
+        if since is not None:
+            try:
+                if datetime.fromisoformat(e.get("updated") or "").timestamp() >= since:
+                    return True
+            except ValueError:
+                return True                     # nobody can tell: rather gone than kept
+        said = json.dumps([e.get("prefix"), e.get("text"), e.get("messages")], ensure_ascii=False)
+        return bool(site and site.search(said.lower()) or address and address.partition("#")[0] in said)
+    with _lock:
+        entries = _read(path)
+        kept = [e for e in entries if not goes(e)]
         if len(kept) != len(entries):
             _write(path, kept)
 

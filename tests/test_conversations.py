@@ -1,5 +1,6 @@
 """The kept conversations with a bot (conversations.py)."""
 import time
+from datetime import datetime
 
 import conversations
 
@@ -54,3 +55,23 @@ def test_search_delete_and_clear(tmp_path):
     assert [e["id"] for e in conversations.load(CFG, path)] == ["b2"]
     conversations.clear(path)
     assert conversations.load(CFG, path) == []
+
+
+def test_conversations_with_recall_go_with_what_they_quote(tmp_path):
+    path = tmp_path / "c.json"
+    def fill():
+        conversations._write(path, [
+            {"id": "site", "backend": "recall", "updated": "2026-12-20T10:00:00", "text": "[A](https://www.heise.de/a?x=1#y)"},
+            {"id": "other", "backend": "recall", "updated": "2026-12-20T10:00:00", "text": "[B](https://notheise.de/a) heise.de"},
+            {"id": "longer", "backend": "recall", "updated": "2026-12-20T10:00:00", "text": "[B](https://heise.de.example/a)"},
+            {"id": "today", "backend": "recall", "updated": "2026-12-22T10:00:00", "text": "nichts"},
+            {"id": "bot", "backend": "bot", "updated": "2026-12-22T10:00:00", "text": "https://www.heise.de/a?x=1"}])
+
+    def left(**kw):
+        fill()
+        conversations.drop_backend("recall", path=path, **kw)
+        return [e["id"] for e in conversations._read(path)]
+    assert left(host="heise.de") == ["other", "longer", "today", "bot"]
+    assert left(address="https://www.heise.de/a?x=1#z") == ["other", "longer", "today", "bot"]
+    assert left(since=datetime(2026, 12, 21).timestamp()) == ["site", "other", "longer", "bot"]
+    assert left() == ["bot"]

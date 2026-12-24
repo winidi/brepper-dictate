@@ -17,6 +17,15 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Version of a test build, e.g. 0.9.15+dev1 (empty: 0.0.<run>)"
+        required: false
+        default: ""
+      windows_only:
+        description: "Build only the Windows installer (no Linux, no feed)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -32,9 +41,13 @@ jobs:
     steps:
       - id: v
         shell: bash
+        env:
+          WANTED: ${{ github.event.inputs.version }}
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          elif [[ "$WANTED" =~ ^[0-9]+(\.[0-9]+)*(\+dev[0-9]+)?$ ]]; then
+            echo "version=$WANTED" >> "$GITHUB_OUTPUT"
           else
             echo "version=0.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
           fi
@@ -88,6 +101,7 @@ jobs:
 
   linux:
     needs: version
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.windows_only) }}
     runs-on: ubuntu-latest
     env:
       DICTATE_VERSION: ${{ needs.version.outputs.version }}

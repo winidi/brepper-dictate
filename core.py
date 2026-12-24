@@ -16,6 +16,8 @@ from pathlib import Path
 import numpy as np
 import requests
 
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"      # onnxruntime tells nobody how it is used (see dictate_main.py); also when gui.py is started directly
+
 IS_WINDOWS = os.name == "nt"
 IS_MACOS = sys.platform == "darwin"
 IS_LINUX = sys.platform.startswith("linux")
@@ -83,6 +85,19 @@ PROVIDERS = {
         "is_local":      False,
         "url_field":     "server_url",   # base URL, editable in Settings
     },
+    "brepper_online": {
+        # Brepper's own speech server, for an account signed in under
+        # Settings > Trail (trail_client.py): the device token is the key.
+        "label":         "Brepper Online",
+        "url":           None,
+        "models_url":    None,
+        "key_field":     "trail_token",
+        "key_prefix":    "",
+        "default_model": "default",
+        "models":        [("Brepper's speech server", "default")],
+        "is_local":      False,
+        "trail":         True,
+    },
     "parakeet_local": {
         "label":         "Local (Parakeet, CPU offline)",
         "url":           None,
@@ -97,6 +112,19 @@ PROVIDERS = {
         "is_local":      True,
     },
 }
+
+# Brepper Online is not open for all dictation yet: until
+# then Trail's speech server takes a Spot's takes only (docs/trail-api.md),
+# Settings offers it to nobody new, and transcribe() refuses any other take
+# before it is sent. True opens it again.
+ONLINE_FOR_ALL = False
+
+
+class Refused(RuntimeError):
+    """The speech recognition said no to a take, and why: Brepper Online to a
+    take that is not for a Spot (before sending it), Trail at its limit for
+    the day. A sentence to show, not a failure to replay."""
+
 
 # A fresh install starts on the offline model: no key, no network, nothing
 # leaves the machine. DEFAULT_PROVIDER stays Groq for the fallbacks and for
@@ -119,10 +147,26 @@ else:
     CONFIG_DIR = Path.home() / ".config" / "dictate"
     STATE_DIR = Path.home() / ".local" / "state" / "dictate"
     DATA_DIR = Path.home() / ".local" / "share" / "dictate"
+# A second Brepper beside the one in use, with settings, history and models of
+# its own (to try a new version): DICTATE_HOME names its folder.
+HOME = (os.environ.get("DICTATE_HOME") or "").strip()
+if HOME:
+    CONFIG_DIR = STATE_DIR = DATA_DIR = Path(HOME).expanduser().resolve()
 CONFIG_PATH = CONFIG_DIR / "config.json"
 LOG_PATH = STATE_DIR / "dictate.log"
 
 log = logging.getLogger("dictate")
+
+
+def where(error, most=5) -> str:
+    """Where an error came up, for the log: "gui.py:5566 > mail_draft.py:764", the innermost place last. Only files and
+    lines: its words may quote what was on the screen."""
+    places, tb = [], error.__traceback__
+    while tb is not None:
+        file = tb.tb_frame.f_code.co_filename.replace("\\", "/").rsplit("/", 1)[-1]
+        places.append(f"{file}:{tb.tb_lineno}")
+        tb = tb.tb_next
+    return " > ".join(places if len(places) <= most else [places[0], "…", *places[1 - most:]])
 
 
 def setup_logging():
@@ -229,6 +273,7 @@ DEFAULT_CONFIG = {
     "threshold":             2.0,   # seconds; a shorter hold is discarded
     "output_method":         "paste",  # how the text reaches the window: paste | type (key presses)
     "trailing_space":        True,  # a space after each dictation, so the next one does not stick to its full stop
+    "stt_screen_names":      False, # a speech recognition elsewhere may be told names of the window in front (misheard.hints)
     "live_text":             True,  # local speech: decode while the hotkey is held (faster at the release)
     "live_card":             True,  # ... and show the text so far in a card in place of the circle (pie.LiveCard)
     "disable_capslock":      True,  # hotkey Caps Lock: switch the Caps Lock function off in the desktop
@@ -241,6 +286,18 @@ DEFAULT_CONFIG = {
     "vocabulary":            "",
     "server_url":            "http://127.0.0.1:8000",  # Dictate server base URL (provider "dictate_server")
     "server_token":          "",   # token from `dictate-server add <name>` (or a Yorik API token)
+    # Brepper Trail (trail_client.py): the server, and this computer's device
+    # token from signing in under Settings > Trail (a secret, like the keys).
+    "trail_url":             "https://brepper.com",
+    "trail_token":           "",
+    "trail_handle":          "",   # shown as "Signed in as @handle"
+    "trail_last":            "",   # the slug of the Trail posted to last (the Spot window starts there)
+    "trail_page_spots":      True,   # a sign at the browser when the page in front has Spots (page_watch.py)
+    "trail_page_open":       False,  # open those Spots right away instead
+    # Nothing to the Trail server's models: no takes for Brepper Online, Schrifttext only with
+    # the own written-text model, no topic suggested. Drafts, previews and posts still go.
+    "trail_own_models":      False,
+    "trail_spot_offered":    False,  # signed in, "Put Spot on the circle" came once (then only Settings > Trail)
     # Optional polishing of the transcript through a local Gemma 4 model
     # (see polish.py). Off by default; nothing is downloaded until the user
     # asks for it in Settings.
@@ -259,6 +316,10 @@ DEFAULT_CONFIG = {
     "polish_profiles":       None,     # None -> polish.DEFAULT_PROFILES
     "polish_modes":          None,     # pie-menu modes; None -> pie.DEFAULT_MODES, [] -> no pie
     "pie_slots":             None,     # ids on the places of the circle (pie.slot_ids); None -> every mode
+    # Settings made new by a version that puts Spot on a circle nobody arranged
+    # (pie.default_slots). Set only where load_config finds no settings yet: an
+    # installation from before keeps the circle it had, arranged or not.
+    "circle_spot":           False,
     "pie_styles":            {},       # "Written text"'s style sample, by id (the modes keep theirs in the mode)
     "pie_instructions":      {},       # the user's own instructions for built-in entries (written text, Ask, languages), by id
     "pie_tiles":             [],       # tiles of the circle: {"name", "count", "slots"} each (pie.tiles_for)
@@ -273,12 +334,62 @@ DEFAULT_CONFIG = {
     "bot_reasoning":         "none",   # thinking before the answer: "" service default, none, low, medium, high
     "claude_code_effort":    "",       # Claude's thinking unless picked on the circle: "" Claude Code's own, low … max
     "pi_thinking":           "",       # Pi's thinking unless picked on the circle: "" Pi's own, none … high
+    # Recall and "Do it" (docs/recall-and-pc.md, docs/do-it.md). Both off until switched on.
+    "recall_enabled":        False,    # the browser extension reads along, the text stays in a database here
+    "recall_paused":         False,    # nothing is read for now, what is there stays
+    "recall_typed":          True,     # also what the person typed (never passwords or card numbers)
+    "recall_secret_pages":   True,     # also pages that hold a password or card field (never the field)
+    "recall_categories":     {},       # kinds of pages to read, over the extension's defaults (blocklist.json)
+    "recall_blocklist":      [],       # the person's own sites that are never read
+    "recall_days":           -1,       # days it is kept, -1 = for good
+    "recall_note_signs":     True,     # a small sign at the edge of a page the person made a note on
+    "pc_enabled":            False,    # "Do it" on: open programs and pages, click, type, draw
+    "pc_ask":                "risky",  # ask back before "risky" steps (send, delete …) or "always"
+    "pc_on_touch":           "go_on",  # the person uses the mouse or the keys while a task runs: "go_on" (it works behind, in pauses) or "stop"
+    "pc_never":              "",       # programs and sites it keeps out of, with commas; password managers always
+    "pc_wishes":             "",       # what goes for all tasks, in the person's own words ("I write mail in Thunderbird"); given to the model
+    "pc_learn":              True,     # ways that worked are kept on this computer and taken again (pc_ways.py); never what was typed
+    "pc_pictures":           True,     # the model may see a picture of the window (without it: no picture hand, pc_picture.py)
+    "do_agreed":             False,    # the question what "Do it" does was answered with yes, once
+    "do_merged":             True,     # settings of the older "Do it" were taken over (take_over_do_it)
+    "do_key":                "",       # a key (KEY_MAP name, e.g. "shift") held to say a task straight to "Do it"; again: stop
+    "do_put_right":          True,  # "Do it" and Recall: words heard wrong are compared with the names on the screen (misheard.py)
+    "do_pointer":            False,    # "Do it" shows with a drawn pointer what it is about to press (pointer.py); a lesson always does
+    "do_ask_bot":            False,    # ask the bot (Ask your bot, e.g. Hermes) for facts about the person it fills in
+    "do_trace":              False,    # keep each task's steps and screens in the state folder (do-runs/), for finding faults
+    "assist_port":           28791,    # where the extension talks to Brepper, 127.0.0.1 only
+    "assist_url":            "",       # the model for both, OpenAI-compatible; "" = one that is set up (local_model.choices)
+    "assist_model":          "",
+    "assist_key":            "",
+    "live_enabled":          False,    # the live session can be started (tray, live_key): the microphone stays open, live_session.py
+    "live_key":              "",       # a key (KEY_MAP name) that starts and ends it
+    "live_idle_min":         5,        # minutes without a word after which it ends by itself
+    "live_always":           False,    # always ready: listens for the name "Brepper" as long as the program runs
+    "live_always_agreed":    False,    # the person was asked about the others in the room and said yes
+    "live_itself":           False,    # ... and decides itself what was said to it, without the name (live_sense.py)
+    "live_itself_agreed":    False,    # the person was told how often that goes wrong, and said yes
+    "live_headset":          False,    # the microphone does not hear the loudspeaker: it stays open while Brepper speaks
+    "assist_speak":          False,    # what "Do it" and Recall answer is read aloud, the first sentence of it (speech_out.py)
+    "assist_say":            "needed", # what is read aloud then: "needed" = answers, questions back and what went wrong; "all" = also what was done
+    "assist_voice":          "",       # which voice does: "windows:Microsoft Katja", "kartoffel:f03", "supertonic:2"; "": the best one there is
+    "live_speak":            False,    # results are spoken, short (speech_out.py)
+    "live_voice":            "",       # "" = one that fits the language
+    "live_sounds":           True,     # two soft notes when a session starts and when it ends
+    "live_place":            [],       # where the sign was dragged to: x, y
+    "assist_allow_remote":   False,    # allow a model outside the person's own network
+    # Linux only, optional: Dexter-1 moves the pointer where the model alone does not find a place (dexter_bridge.py).
+    "do_dexter_python":      "",       # the Python of a Dexter install (with vla_client, mss, Xlib, PIL); "" = without Dexter
+    "do_dexter_url":         "ws://127.0.0.1:8765/ws",   # Dexter's server
+    "do_dexter_autostart":   True,     # start it (dexter-server beside do_dexter_python) when a task comes
+    "do_dexter_device":      "cuda:0",
+    "do_dexter_hf_home":     "",       # where its weights are (HF_HOME), "" = Hugging Face's default
     # One-click updates (updater.py, docs/updates.md).
     "update_feed":           "",       # feed folder; "" = https://brepper.com/download/; file:///... for a local dev feed
     "update_last_check":     0,        # time of the last successful look into the feed
     "update_announced":      "",       # the version the notification already told about
     "tray_hint_shown":       False,    # the "keeps running in the background" notice came once
     "circle_hint_shown":     False,    # the "the circle needs written text" notice came once
+    "first_days":            {},       # for who has just set Brepper up: how often a hint may still come (welcome.FIRST_DAYS)
     # Local history of the dictations (history.py): days to keep them,
     # 0 = store nothing, -1 = keep everything.
     "history_days":          30,
@@ -297,6 +408,9 @@ DEFAULT_CONFIG = {
 
 def provider_url(cfg, p):
     """Endpoint URL for an HTTP provider; the Dictate server's comes from the config."""
+    if p.get("trail"):
+        import trail_client
+        return trail_client.transcription_url(cfg)
     if p.get("url_field"):
         base = (cfg.get(p["url_field"]) or "").strip().rstrip("/")
         if base:
@@ -319,6 +433,48 @@ def provider_key(cfg):
         except ImportError:
             return ""
     return cfg.get(p["key_field"], "")
+
+
+DO_PLACE, PC_PLACE = "builtin:do", "builtin:pc"      # pie.py: the older "Do it" on the circle, and the one there is
+
+
+def take_over_do_it(saved, dexter=None) -> bool:
+    """"Do it" and the PC control were two features with switches, models and
+    places of their own; now there is one, called "Do it", under the PC
+    control's names (pc_*, assist_*). Settings saved before that are taken
+    over here, once: afterwards an older switch says nothing any more. What
+    the new ones have no room for (a second model beside the shared one) stays
+    in the file as it was. dexter: does Dexter's Python count as a switch
+    (it did, except on Windows)? True when saved changed."""
+    if saved.get("do_merged"):
+        return False
+    saved["do_merged"] = True
+    dexter = not IS_WINDOWS if dexter is None else dexter
+    if saved.get("do_enabled") or dexter and str(saved.get("do_dexter_python") or "").strip():
+        saved["pc_enabled"] = True
+    saved.pop("do_enabled", None)
+    if saved.get("pc_enabled"):
+        saved["do_agreed"] = True               # in use already: nobody is asked again
+    names = ("url", "model", "key")
+    if str(saved.get("do_planner_url") or "").strip() and not any(str(saved.get("assist_" + n) or "").strip() for n in names):
+        for name in names:                      # the three belong together: a key goes to its own server only
+            saved["assist_" + name] = str(saved.pop("do_planner_" + name, "") or "").strip()
+    for name in names:
+        if not str(saved.get("do_planner_" + name) or "").strip():
+            saved.pop("do_planner_" + name, None)
+
+    def one_place(slots):
+        if not isinstance(slots, list) or DO_PLACE not in slots:
+            return slots
+        out = [PC_PLACE if x == DO_PLACE else x for x in slots]
+        first = slots.index(DO_PLACE)           # it keeps its place; the PC control's own becomes free
+        return ["" if x == PC_PLACE and i != first else x for i, x in enumerate(out)]
+    if isinstance(saved.get("pie_slots"), list):
+        saved["pie_slots"] = one_place(saved["pie_slots"])
+    if isinstance(saved.get("pie_tiles"), list):
+        saved["pie_tiles"] = [{**t, "slots": one_place(t.get("slots"))} if isinstance(t, dict) else t
+                              for t in saved["pie_tiles"]]
+    return True
 
 
 def load_config():
@@ -345,6 +501,7 @@ def load_config():
             if "vocabulary" not in saved and saved.get("polish_vocabulary"):
                 saved["vocabulary"] = saved["polish_vocabulary"]
             saved.pop("polish_vocabulary", None)
+            take_over_do_it(saved)
             cfg.update(saved)
         except Exception:
             # Unreadable (cut short by a crash, edited by hand): the defaults for
@@ -354,6 +511,9 @@ def load_config():
                 shutil.copyfile(CONFIG_PATH, CONFIG_PATH.with_name("config.broken.json"))
             except OSError:
                 pass
+    else:
+        cfg["circle_spot"] = True       # a new installation: Spot on its circle (kept by every save from now on)
+        cfg["threshold"] = 1.0          # ... and "Hello." is long enough
     return cfg
 
 
@@ -897,33 +1057,68 @@ class Recorder:
     """Each recording is a "take" (stream + its frames). detach() hands the
     current take to the caller without touching PipeWire, so a new start()
     can never collide with a take that is still being finished on a worker
-    thread (trailing buffer + slow PipeWire close)."""
+    thread (trailing buffer + slow PipeWire close).
+
+    prepare() opens the microphone at the press of the key, before it is
+    known whether a take comes of it; start() goes on with that, forget()
+    throws it away unheard. People speak as they press: with the first
+    quarter second missing 36 % of the words of short sentences came out
+    wrong instead of 9 % (measured 24 Dec 2026)."""
 
     def __init__(self):
-        self._take = None
+        self._take = self._early = None
         self.lock = threading.Lock()
+        self.opened_ms = None           # from opening the microphone to the first sound of the take begun last
 
     @property
     def recording(self):
         return self._take is not None
 
+    def _open(self):
+        frames, began = [], time.monotonic()
+        self.opened_ms = None
+
+        def callback(indata, n, time_info, status):
+            if not frames:
+                self.opened_ms = max(0, int((time.monotonic() - began - n / SAMPLE_RATE) * 1000))
+            frames.append(indata.copy())
+
+        stream = sd.InputStream(
+            samplerate=SAMPLE_RATE,
+            channels=CHANNELS,
+            dtype="int16",
+            callback=callback,
+        )
+        stream.start()
+        return stream, frames
+
+    @staticmethod
+    def by_bluetooth() -> bool:
+        """Is the microphone in a Bluetooth headset? Opening that one turns the music in it into the sound of a telephone:
+        not for a key that may be meant for something else."""
+        try:
+            name = str(sd.query_devices(kind="input").get("name") or "")
+        except Exception:       # noqa: BLE001 — no microphone, or nothing to ask
+            return False
+        return bool(re.search(r"hands-?free|freisprech|bluetooth|^headset \(", name, re.I))
+
+    def prepare(self):
+        with self.lock:
+            if self._take is None and self._early is None:
+                self._early = self._open()
+
     def start(self):
         with self.lock:
-            if self._take is not None:
-                return
-            frames = []
+            if self._take is None:
+                early, self._early = self._early, None
+                self._take = early or self._open()
 
-            def callback(indata, n, time_info, status):
-                frames.append(indata.copy())
-
-            stream = sd.InputStream(
-                samplerate=SAMPLE_RATE,
-                channels=CHANNELS,
-                dtype="int16",
-                callback=callback,
-            )
-            stream.start()
-            self._take = (stream, frames)
+    def forget(self):
+        """What prepare() opened is not wanted. Non-blocking."""
+        with self.lock:
+            early, self._early = self._early, None
+        if early is not None:
+            threading.Thread(target=self.finish, args=(early,), daemon=True).start()
 
     def peek(self):
         """The running take's audio so far (int16), or None. Any thread: the
@@ -1087,11 +1282,27 @@ def start_live_take(cfg, read, on_text):
     return local_stt.LiveTake(read, rec, lambda text: on_text(apply_replacements(text, repl)))
 
 
-def transcribe(audio, cfg, app="", mode="", may_keep=True, live=None):
+def heard_elsewhere(cfg) -> bool:
+    """Does the speech recognition run neither on this computer nor in the person's own network?"""
+    p = PROVIDERS.get(cfg.get("provider", DEFAULT_PROVIDER), PROVIDERS[DEFAULT_PROVIDER])
+    if p.get("is_local"):
+        return False
+    import local_model
+    return not local_model.is_own(provider_url(cfg, p))
+
+
+def transcribe(audio, cfg, app="", mode="", may_keep=True, live=None, spot=False, hints=()):
     """The words in audio. app and mode go to a Dictate server only with a
     dictation it may keep (store_consent.py); nothing else sends them.
     may_keep False (a question for a bot) never asks it to keep one.
-    live: the take's local_stt.LiveTake, which decoded most of it already."""
+    live: the take's local_stt.LiveTake, which decoded most of it already.
+    spot: the take is for a Spot: Brepper Online keeps its words as the
+    Spot's draft (trail_draft); any other take it refuses (Refused) while
+    it is for Spots only, and keeps nothing of it once it is open to all.
+    With "Only my own models" (trail_own_models) it refuses every take.
+    hints: names that may come up in this take, from the window in front
+    (misheard.hints, which leaves them out for a recognition elsewhere)."""
+    _trail_draft.value = {}
     provider = cfg.get("provider", DEFAULT_PROVIDER)
     p = PROVIDERS.get(provider, PROVIDERS[DEFAULT_PROVIDER])
     terms, repl = parse_vocabulary(cfg.get("vocabulary"))
@@ -1114,17 +1325,27 @@ def transcribe(audio, cfg, app="", mode="", may_keep=True, live=None):
             from server.pool import shared_pool
             text = shared_pool(threads).transcribe(audio)
         elif text is None:
-            text = local_stt.get_recognizer(num_threads=threads).transcribe(audio)
+            rec = local_stt.get_recognizer(num_threads=threads)
+            text = rec.transcribe(audio, hints=tuple(dict.fromkeys([*terms, *hints]))) if hints else rec.transcribe(audio)
         return apply_replacements(text, repl)
     # HTTP providers
+    if p.get("trail") and cfg.get("trail_own_models"):
+        raise Refused(tr("Brepper Online is switched off by \"Only my own models\" (Settings > General > Trail). "
+                         "Choose another speech recognition: Settings > General > Speech recognition."))
+    if p.get("trail") and not spot and not ONLINE_FOR_ALL:
+        raise Refused(tr("Brepper Online is only for Spots for now. For everything else choose another speech "
+                         "recognition: Settings > General > Speech recognition."))
     key = cfg.get(p["key_field"], "")
     model = cfg.get("model") or p["default_model"]
     wav = to_wav_bytes(audio)
     files = {"file": ("audio.wav", wav, "audio/wav")}
     data = {"model": model, "response_format": "text"}
-    prompt = whisper_prompt(terms)
-    if prompt:
+    prompt = whisper_prompt([*terms, *hints])
+    # Brepper Online does nothing with it: the names and terms stay here.
+    if prompt and not p.get("trail"):
         data["prompt"] = prompt   # a Dictate server receives it too and ignores it (Parakeet has no prompt)
+    if p.get("trail") and spot:
+        data["draft"] = "1"
     if provider == "dictate_server":
         # The words as spoken: this app makes written text itself when the
         # circle asks for it. Left out, a workstation with written text on
@@ -1140,6 +1361,8 @@ def transcribe(audio, cfg, app="", mode="", may_keep=True, live=None):
                 data["app"] = app
             if mode:
                 data["mode"] = mode
+    if p.get("trail") and not key:
+        raise RuntimeError(tr("Brepper Online needs you signed in: Settings > Trail > Sign in."))
     headers = {"Authorization": f"Bearer {key}"}
     r = requests.post(provider_url(cfg, p), files=files, data=data, headers=headers, timeout=30)
     if provider == "dictate_server":
@@ -1147,8 +1370,46 @@ def transcribe(audio, cfg, app="", mode="", may_keep=True, live=None):
             store_consent.observe(cfg, r.headers.get(store_consent.HEADER))
         except Exception:
             log.exception("store request")
+    if p.get("trail") and r.status_code == 401:
+        raise RuntimeError(tr("Brepper Online: not signed in (any more). Sign in again in Settings > Trail."))
+    if p.get("trail") and r.status_code == 503:
+        raise RuntimeError(tr("Brepper Online is not available right now. Try again in a moment."))
+    code, said = _trail_says(r) if p.get("trail") and r.status_code >= 400 else ("", "")
+    if said:
+        # Trail's own sentence: its no to this take (not for a Spot, its limit
+        # for the day), or what went wrong (a take still running, too long).
+        raise (Refused if code in ("spots_only", "speech_limit") else RuntimeError)(said)
     r.raise_for_status()
-    return apply_replacements(r.text.strip(), repl)
+    text = r.text.strip()
+    if p.get("trail") and spot and r.headers.get("X-Trail-Draft"):
+        # The server kept these words as a draft (verified "% gesprochen"):
+        # the Spot made of them posts with its id (spot_window.py).
+        _trail_draft.value = {"id": r.headers["X-Trail-Draft"], "text": text}
+    return apply_replacements(text, repl)
+
+
+def _trail_says(r) -> tuple[str, str]:
+    """The code and the sentence of a Trail error answer ({"error", "message"}),
+    or ("", "")."""
+    try:
+        body = r.json()
+    except ValueError:
+        return "", ""
+    if not isinstance(body, dict):
+        return "", ""
+    return str(body.get("error") or ""), str(body.get("message") or "")
+
+
+# The draft Brepper Online kept of a take for a Spot: per thread, as each take
+# is transcribed and handed to the Spot window on a thread of its own, so a
+# Spot never gets another take's words.
+_trail_draft = threading.local()
+
+
+def trail_draft() -> dict:
+    """{"id", "text"} of the draft the last transcribe() on this thread asked
+    Brepper Online for, or {}."""
+    return getattr(_trail_draft, "value", {})
 
 
 # ---------------------------------------------------------------------------
@@ -1251,39 +1512,6 @@ class ProgressMeter:
         if self.fraction_cb:
             self.fraction_cb(min(1.0, done / total) if total > 0 else None)
         return text
-
-
-def folder_size(folder):
-    """Bytes in folder, half-written files included (the hub keeps those in a
-    .cache subfolder until a file is complete)."""
-    try:
-        return sum(p.stat().st_size for p in Path(folder).rglob("*") if p.is_file())
-    except OSError:
-        return 0
-
-
-def run_watching_folder(fn, folder, total_bytes, meter, interval=0.5):
-    """Run fn(), a blocking download into folder, while a thread feeds the
-    folder's size to meter. huggingface_hub reports progress only through
-    its own tqdm bars, whose shape changes between versions and which have
-    nothing to write to under pythonw.exe (issue #20), so the folder is the
-    one source that is always there. Returns fn()'s result."""
-    stop = threading.Event()
-    start = folder_size(folder)
-
-    def watch():
-        while not stop.wait(interval):
-            meter.update(min(folder_size(folder), total_bytes) if total_bytes else folder_size(folder), total_bytes)
-
-    meter.update(start, total_bytes)
-    t = threading.Thread(target=watch, daemon=True)
-    t.start()
-    try:
-        return fn()
-    finally:
-        stop.set()
-        t.join(timeout=2)
-        meter.update(total_bytes if total_bytes else folder_size(folder), total_bytes, force=True)
 
 
 def test_api_key(api_key, provider=DEFAULT_PROVIDER, cfg=None):

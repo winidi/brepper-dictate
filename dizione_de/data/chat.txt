@@ -1,0 +1,6 @@
+# Minimal chat expansions.
+lol     *LOL
+omg     *OMG
+faq     *FAQ
+diy     *DIY
+fyi     *FYI

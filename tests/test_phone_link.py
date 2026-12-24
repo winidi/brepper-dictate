@@ -24,11 +24,11 @@ def free_port():
 # --- small pieces ---------------------------------------------------------------
 
 def test_setup_code_is_what_the_phone_parses():
-    code = phone_link.setup_code("http://pc.tailf0bde1.ts.net:8000", "dk_a-b_c", "Mein PC")
+    code = phone_link.setup_code("http://pc.example.ts.net:8000", "dk_a-b_c", "Mein PC")
     assert code.startswith("dictate://setup?")
     assert "+" not in code and "%20" in code          # the app reads "+" literally
     q = parse_qs(urlparse(code.replace("dictate://", "http://", 1)).query)
-    assert q == {"server": ["http://pc.tailf0bde1.ts.net:8000"], "token": ["dk_a-b_c"], "name": ["Mein PC"]}
+    assert q == {"server": ["http://pc.example.ts.net:8000"], "token": ["dk_a-b_c"], "name": ["Mein PC"]}
 
 
 def test_unique_name():

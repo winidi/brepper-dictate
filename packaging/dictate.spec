@@ -49,8 +49,9 @@ hiddenimports = (
 # Every module of the app at the top of the repository, also the ones gui.py
 # imports only inside a function. The list goes into the bundle as well, so
 # `--selftest` imports each of them.
-PLATFORM_ONLY = {"winclip": IS_WIN, "evdev_listener": IS_LINUX}
-NOT_APP = {"dictate_main", "dictate"}   # the entry itself; dictate.py is the old terminal CLI
+PLATFORM_ONLY = {"winclip": IS_WIN, "evdev_listener": IS_LINUX, "x11_hand": IS_LINUX}
+# the entry itself; dictate.py is the old terminal CLI; dexter_bridge.py runs in Dexter's own Python (a file, below)
+NOT_APP = {"dictate_main", "dictate", "dexter_bridge"}
 app_modules = sorted(p.stem for p in ROOT.glob("*.py")
                      if p.stem not in NOT_APP and PLATFORM_ONLY.get(p.stem, True))
 hiddenimports += app_modules
@@ -64,6 +65,11 @@ if IS_LINUX:
     hiddenimports += collect_submodules("Xlib")
     # a11y_url.py reads the browser address over AT-SPI with QtDBus (imported lazily).
     hiddenimports.append("PyQt6.QtDBus")
+# browser_link.py (lazy, "Do it" in the browser) listens with QtWebSockets: Linux and Windows.
+hiddenimports += ["PyQt6.QtWebSockets", "PyQt6.QtNetwork"]
+if IS_WIN:
+    # speech_out.py speaks with Windows' own voices. Naming these two is enough: PyWinRT's own hook brings the rest.
+    hiddenimports += ["winrt.windows.media.speechsynthesis", "winrt.windows.storage.streams"]
 # Packages the other side of the project may add (requirements.txt) are
 # found by the analysis as soon as gui.py imports them; qrcode as a lazy one:
 try:
@@ -78,14 +84,62 @@ datas = [
     (str(ROOT / "fonts" / "SpaceGrotesk-Medium.ttf"), "fonts"),
     (str(ROOT / "fonts" / "SpaceGrotesk-Bold.ttf"), "fonts"),
     (str(ROOT / "fonts" / "OFL.txt"), "fonts"),
+    (str(ROOT / "voice"), "voice"),                                     # the live session: Silero VAD, two sentences, two licences
+    (str(ROOT / "words"), "words"),                                     # misheard.py: which words there are, German and English
     (str(ROOT / "LICENSE"), "."),                                       # the AGPL
     (str(ROOT / "LICENSE-ADDITIONAL-TERMS"), "."),                      # and its additional terms
     (str(ROOT / "THIRD_PARTY_LICENSES.md"), "."),
+    (str(ROOT / "dexter_bridge.py"), "."),        # "Do it": doer.BRIDGE, run by Dexter's Python
 ]
+# The browser extension (Recall, the PC control): the person loads it into the
+# browser from a copy in the data folder (assist_service.extension_dir).
+datas += [(str(p), str(Path("browser-extension") / p.relative_to(ROOT / "browser-extension").parent))
+          for p in sorted((ROOT / "browser-extension").rglob("*"))
+          if p.is_file() and p.name != "pair.json"]      # the key of one computer never goes into an installer
 if version_file.exists():
     datas.append((str(version_file), "."))
 datas.append((str(BUILD / "dictate_modules.txt"), "."))
+
+
+# The licence of every Python package that comes along, as the package states it, of Python itself and of what is
+# compiled into dictate-net: licenses/ in the bundle. Packages that only build it are not in there.
+def licences():
+    import re
+    import sysconfig
+    from importlib.metadata import PackageNotFoundError, distribution
+
+    from packaging.requirements import Requirement
+    lines = [x.split("#")[0].strip() for f in ("requirements.txt", "server/requirements-server.txt")
+             for x in (ROOT / f).read_text(encoding="utf-8").splitlines()]
+    todo, seen, out = [Requirement(x) for x in lines if x], set(), []
+    while todo:
+        r = todo.pop()
+        name = re.sub(r"[-_.]+", "-", r.name).lower()
+        if name in seen or r.marker and not r.marker.evaluate({"extra": ""}):
+            continue
+        seen.add(name)
+        try:
+            d = distribution(r.name)
+        except PackageNotFoundError:            # (a hard one missing shows in --selftest)
+            continue
+        todo += [Requirement(x) for x in d.requires or ()]
+        for f in d.files or ():
+            if (re.match(r"(?i)(licen[cs]e|copying|notice|authors)", f.name) or "licenses" in f.parts[1:-1]) and f.suffix not in (".py", ".pyc") and d.locate_file(f).is_file():
+                out.append((str(d.locate_file(f)), "licenses/" + "/".join((name, *f.parts[1:-1]))))
+    own = [Path(sys.base_prefix) / "LICENSE.txt", Path(sysconfig.get_path("stdlib")) / "LICENSE.txt"]
+    out += [(str(p), "licenses/python") for p in own if p.is_file()][:1]
+    return out + [(str(ROOT / "dictatenet" / "THIRD_PARTY_LICENSES.txt"), "licenses/dictate-net")]
+
+
+datas += licences()
 datas += collect_data_files("sherpa_onnx")
+# kartoffel_voice.py (lazy) reads German with it: its word lists, and its licence.
+datas += collect_data_files("dizione_de", include_py_files=False) + [(str(ROOT / "dizione_de" / "LICENSE"), "dizione_de")]
+hiddenimports += collect_submodules("dizione_de") + ["onnxruntime"]
+# voca_voice.py (lazy): the same for the small voices of other languages, a reader for each.
+for reader in sorted(p.parent.name for g in ("dizione_*", "voca_*") for p in ROOT.glob(f"{g}/__init__.py") if p.parent.name != "dizione_de"):
+    datas += collect_data_files(reader, include_py_files=False)
+    hiddenimports += collect_submodules(reader)
 binaries = collect_dynamic_libs("sherpa_onnx")
 # viewer.py draws PDFs with pdfium: the library sits in pypdfium2_raw, its
 # version file in pypdfium2 (imported lazily, when a file is opened).

@@ -16,8 +16,10 @@ for good and folds the circle into a small pill (PillOverlay): the pointer
 is then free to switch windows, and the release takes the picked mode.
 Resting the pointer on the pill opens the circle again.
 """
+import functools
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -52,11 +54,17 @@ def arc_ring(level):
     return inner, inner + ARC_W
 
 
-def arc_span(n) -> float:
-    """Degrees the rings of arcs of one place span. A place of six or eight
-    is narrow; its arcs still get a quarter of the circle, centred on it, so
-    "Thorough" and "Sonnet" keep room."""
-    return max(360.0 / n, 90.0) if n > 0 else 0.0
+PIECE_MIN = 22.5                 # degrees each piece of a first ring gets at least: four on a quarter
+MAX_PIECES = int(360 // PIECE_MIN)   # pieces on a first ring around the whole circle
+
+
+def arc_span(n, k) -> float:
+    """Degrees the rings of arcs of one place of n span, for k pieces on
+    its first ring, centred on the place. A place of six or eight is
+    narrow; its arcs still get a quarter of the circle, so "Thorough" and
+    "Sonnet" keep room. More pieces than four (Spot's Trails) take more,
+    PIECE_MIN each, up to the whole circle."""
+    return min(360.0, max(360.0 / n, 90.0, k * PIECE_MIN)) if n > 0 else 0.0
 
 
 def label_width(n, r, wide, narrow) -> float:
@@ -149,6 +157,79 @@ def draw_label(p, box, text):
                "\n".join(fm.elidedText(t, Qt.TextElideMode.ElideRight, int(box.width())) for t in lines))
 
 
+PIECE_PAD = 4          # px between a name and the sides of its piece of an arc: past the seam
+
+
+@functools.lru_cache(maxsize=2048)
+def piece_room(r_in, r_out, a0, sweep, h) -> float:
+    """How wide a block of text h high may be, centred in the piece of a
+    ring of arcs between radius r_in and r_out, sweep degrees clockwise
+    from a0 (from 12 o'clock), to stay inside it: PIECE_PAD from its sides,
+    within its arcs. 0 when not even a sliver fits."""
+    mid, rr = math.radians(a0 + sweep / 2), (r_in + r_out) / 2
+    cx, cy = math.sin(mid) * rr, -math.cos(mid) * rr
+    sides = [(math.cos(math.radians(a)), math.sin(math.radians(a)), sign)
+             for a, sign in ((a0, 1), (a0 + sweep, -1))]     # towards the inside of each side
+
+    def fits(w):
+        x0, x1, y0, y1 = cx - w / 2, cx + w / 2, cy - h / 2, cy + h / 2
+        if math.hypot(max(x0, 0.0, -x1), max(y0, 0.0, -y1)) < r_in:
+            return False                                    # into the ring inside
+        for x in (x0, x1):
+            for y in (y0, y1):
+                if math.hypot(x, y) > r_out or x * cx + y * cy <= 0:
+                    return False
+                if any(sign * (x * cs + y * sn) < PIECE_PAD for cs, sn, sign in sides):
+                    return False
+        return True
+    if not fits(0.0):
+        return 0.0
+    lo, hi = 0.0, 2.0 * r_out
+    for _ in range(20):
+        w = (lo + hi) / 2
+        lo, hi = (w, hi) if fits(w) else (lo, w)
+    return lo
+
+
+@functools.lru_cache(maxsize=1024)
+def piece_label(font_key, text, r_in, r_out, a0, sweep) -> tuple:
+    """A name in the piece of a ring of arcs between radius r_in and r_out,
+    sweep degrees clockwise from a0, in the font font_key
+    (QFont.toString), as draw_label puts the places' names: on as few
+    lines (up to three) as hold it whole, broken at spaces and after
+    hyphens ("KI-" "Werkzeuge"), else in a smaller font (not below 10 px),
+    and only then cut with …, the lines that show the most whole words.
+    (pixel size, lines, line height, widest line)."""
+    def words(t):
+        return re.findall(r"[^ -]*-+|[^ -]+", t)
+
+    def joined(a, b):
+        return a + b if a.endswith("-") else a + " " + b
+    font = QFont()
+    font.fromString(font_key)
+    for size in range(font.pixelSize(), 9, -1):
+        font.setPixelSize(size)
+        fm = QFontMetrics(font)
+        best = None                      # the most whole words in this size
+        for count in (1, 2, 3):
+            width = piece_room(r_in, r_out, a0, sweep, count * fm.lineSpacing())
+            rest, lines = words(text), []
+            while rest and len(lines) < count:
+                line = rest.pop(0)
+                while rest and fm.horizontalAdvance(joined(line, rest[0])) <= width:
+                    line = joined(line, rest.pop(0))
+                lines.append(line)
+            for w in rest:
+                lines[-1] = joined(lines[-1], w)
+            shown = [fm.elidedText(t, Qt.TextElideMode.ElideRight, int(width)) for t in lines]
+            if shown == lines:
+                return size, lines, fm.lineSpacing(), max((fm.horizontalAdvance(t) for t in lines), default=0)
+            whole = sum(len(words(t)) if s == t else max(0, len(words(s)) - 1) for t, s in zip(lines, shown))
+            if best is None or whole > best[0]:
+                best = (whole, shown)
+    return size, best[1], fm.lineSpacing(), max(fm.horizontalAdvance(t) for t in best[1])
+
+
 # --- what sits where on the circle ----------------------------------------------
 # The places are filled from a list of entries: the configured modes, "written
 # text" (the model tidies the sentence as it was spoken) and a few
@@ -156,7 +237,8 @@ def draw_label(p, box, text):
 # when the user sets it so (cfg["pie_centre"], centre_writes): then "Verbatim"
 # is an entry to put on a place (VERBATIM_ID).
 # cfg["pie_slots"] holds the ids, the first at 12 o'clock, clockwise; None =
-# the default: written text at the bottom, the modes around it.
+# the default: written text at the bottom, the modes around it (and Spot, on
+# settings made new since it comes on the circle: cfg["circle_spot"]).
 SLOTS = 4        # places on a circle nobody changed; Settings > Circle offers 4, 6 or 8
 COUNTS = (4, 6, 8)
 BOTTOM = 2       # the place at 6 o'clock (of four)
@@ -172,6 +254,18 @@ ASK_PI_ID = "builtin:ask_pi"
 # side by side: the upper one sends the picture, this one does not.
 ASK_NOPIC_ID = "builtin:ask_nopic"
 ASK_IDS = (ASK_ID, ASK_NOPIC_ID, ASK_CLAUDE_ID, ASK_PI_ID)
+# Spot (Brepper Trail): the page in front and the words said about it go to
+# the Spot window (spot_window.py), to be posted into a Trail. Needs no model.
+SPOT_ID = "builtin:spot"
+# Recall ("Where did I see that?", recall_agent.py) and "Do it" ("Open …",
+# pc_agent.py): optional, each waits ("setup") until it is switched on
+# under Settings > Recall & Do it. They need no written text and no bot.
+RECALL_ID = "builtin:recall"
+PC_ID = core.PC_PLACE
+ASSIST_IDS = (RECALL_ID, PC_ID)
+ASSIST_SWITCH = {RECALL_ID: "recall_enabled", PC_ID: "pc_enabled"}
+# The older "Do it" had a place of its own; a circle saved with it is taken
+# over when the settings are read (core.take_over_do_it).
 # A tile is a place of the circle that opens a circle of its own: up to
 # eight entries the user put in it (modes, translations, "Ask your bot" …).
 # Resting on it for TILE_DWELL or clicking it opens that circle around the
@@ -230,6 +324,13 @@ def ask_places(n) -> tuple:
     """Where "Ask your bot" goes by default: the place on the left, and the
     one below it for "without picture" (n places)."""
     return {4: (3, 2), 6: (5, 4), 8: (6, 5)}.get(n, (3, 2))
+
+
+def spot_place(n) -> int:
+    """Where Spot goes on a new circle (cfg["circle_spot"]): the place before
+    the bottom, on the right as "Ask your bot" is on the left; never one of
+    written text or "Ask your bot", so an agent set up later moves nothing."""
+    return n // 2 - 1
 LEFT = 3                     # the place at 9 o'clock
 LANGUAGES = [("es", "Spanish"), ("fr", "French"), ("it", "Italian"), ("tr", "Turkish"), ("pl", "Polish")]
 
@@ -316,6 +417,8 @@ def catalog(cfg, modes=None):
     for code, english in LANGUAGES:
         entry_id = "builtin:lang:" + code
         out.append({"id": entry_id, "name": tr(english), "instructions": builtin_instructions(cfg, entry_id)})
+    out.append(spot_entry(cfg))
+    out.extend(assist_entry(cfg, entry_id) for entry_id in ASSIST_IDS)
     for t in tiles_for(cfg):
         out.append({"id": tile_id(t["name"]), "name": t["name"], "instructions": "", "tile": True})
     return out
@@ -340,6 +443,77 @@ def is_agent_mode(entry) -> bool:
 def is_webhook_mode(entry) -> bool:
     """A mode whose words go to a webhook (webhook.py)."""
     return (entry or {}).get("target") == "webhook"
+
+
+def is_spot(entry) -> bool:
+    return (entry or {}).get("id") == SPOT_ID
+
+
+def assist_entry(cfg, entry_id) -> dict:
+    """Recall or "Do it" for the circle; off, it waits ("setup")."""
+    e = {"id": entry_id, "name": "Recall" if entry_id == RECALL_ID else tr("Do it"), "instructions": ""}
+    return e if cfg.get(ASSIST_SWITCH[entry_id]) else dict(e, setup=True)
+
+
+def is_assist(entry) -> bool:
+    return (entry or {}).get("id") in ASSIST_IDS
+
+
+def has_entry(cfg, entry_id) -> bool:
+    """The entry sits on the circle or in a tile."""
+    return entry_id in slot_ids(cfg) or any(entry_id in t["slots"] for t in tiles_for(cfg))
+
+
+# Spot's arc: one piece per Trail the account may post in ("trail:" + its
+# slug), so letting go on one opens the Spot window on that Trail.
+TRAIL_PREFIX = "trail:"
+MORE_TRAILS = "trails:more"      # the last piece when they do not all fit around the circle
+
+
+def centre_out(items) -> list:
+    """items in the order of an arc's pieces, clockwise from its start."""
+    # The earlier an item is in the list, the nearer its piece lies to the
+    # middle of the place, the next ones beside it by turns, clockwise first:
+    # straight out through Spot lies "My Spots", and the last ("More …") at
+    # an outer end.
+    k = len(items)
+    places = sorted(range(k), key=lambda j: (abs(2 * j + 1 - k), 2 * j + 1 < k))
+    out = [None] * k
+    for item, j in zip(items, places):
+        out[j] = item
+    return out
+
+
+def spot_entry(cfg) -> dict:
+    """Spot for the circle. Signed in with more than one Trail to post in
+    (kept by trail_client), its arc offers them: "My Spots" first, the
+    others in the order Trail lists them, laid out from the middle by
+    centre_out. More than fit around the whole circle: the last is
+    "More …", which opens the window with its list of Trails."""
+    import trail_client
+    spot = {"id": SPOT_ID, "name": "Spot", "instructions": ""}
+    trails = trail_client.kept_trails() if trail_client.signed_in(cfg) else []
+    if len(trails) < 2:
+        return spot
+    trails.sort(key=lambda t: t["kind"] != "personal")         # stable: the others keep Trail's order
+    pieces = [{"id": TRAIL_PREFIX + t["slug"], "name": trail_client.trail_name(t)} for t in trails]
+    if len(pieces) > MAX_PIECES:
+        pieces = pieces[:MAX_PIECES - 1] + [{"id": MORE_TRAILS, "name": tr("More\u00a0…")}]
+    return dict(spot, children=centre_out(pieces))
+
+
+def trail_of(mode) -> str:
+    """The Trail a chosen Spot's arc picked: its slug, MORE_TRAILS, or ""
+    when it picked none (the window takes the one used last)."""
+    choice = (mode or {}).get("choice") or ""
+    if choice.startswith(TRAIL_PREFIX):
+        return choice[len(TRAIL_PREFIX):]
+    return MORE_TRAILS if choice == MORE_TRAILS else ""
+
+
+def has_spot(cfg) -> bool:
+    """Spot sits on the circle or in a tile: the page's address is read at the press."""
+    return has_entry(cfg, SPOT_ID)
 
 
 def has_webhook(cfg) -> bool:
@@ -507,19 +681,24 @@ def default_slots(cfg, modes=None):
     """Written text sits at the bottom, the modes fill the other places in
     their order. With a bot or another agent set up, "Ask your bot" takes the
     place on the left (and the one below it for "without picture" when it
-    has two). Four places: with four or more modes the third one gives up
-    its place, as ever."""
+    has two). Settings made new since Spot comes on the circle have it on
+    spot_place: there the modes fill what is left in their order. Older
+    ones, four places: with four or more modes the third one gives up its
+    place, as ever."""
     n = place_count(cfg)
     bottom = n // 2
     ids = [""] * n
     ids[bottom] = CLEAN_ID
+    spot = bool(cfg.get("circle_spot"))
+    if spot:
+        ids[spot_place(n)] = SPOT_ID
     if agents(cfg):
         ask, nopic = ask_places(n)
         ids[ask] = ASK_ID
         if two_ask_places(cfg):
             ids[nopic] = ASK_NOPIC_ID
     modes_ = [c["id"] for c in catalog(cfg, modes) if c["id"].startswith("mode:")]
-    if n == SLOTS:
+    if n == SLOTS and not spot:
         # Four places as ever: the first two modes on top and right, on the
         # left the third (the fourth, when there are four or more), unless
         # "Ask your bot" sits there.
@@ -543,6 +722,20 @@ def slot_ids(cfg, modes=None):
             ids[ids.index(ASK_NOPIC_ID)] = ""         # "without picture" is a half of "Ask your bot" again
         return ids
     return default_slots(cfg, modes)
+
+
+def circle_places(cfg, slots, modes=None) -> list:
+    """What sits on each of the places slots, as entries; None where the
+    place is empty or its entry is gone (the editor shows "empty" there)."""
+    by_id = {e["id"]: e for e in catalog(cfg, modes)}
+    return [by_id.get(x) for x in slots]
+
+
+# The places by where they sit, for each number of places: the first at
+# 12 o'clock, then clockwise (segment_for). English, for tr().
+PLACE_NAMES = {4: ("Top", "Right", "Bottom", "Left"),
+               6: ("Top", "Top right", "Bottom right", "Bottom", "Bottom left", "Top left"),
+               8: ("Top", "Top right", "Right", "Bottom right", "Bottom", "Bottom left", "Left", "Top left")}
 
 
 def fit_slots(ids, n) -> list:
@@ -653,27 +846,31 @@ def segment_for(dx, dy, n):
 _ARROW_ANGLES = {"up": 0, "right": 90, "down": 180, "left": 270}
 
 
-def sub_for(dx, dy, n, segment, k):
-    """Which of the k pieces of segment's outer arc the vector points into,
-    or None before SUB_ZONE. The pieces split the segment's angle clockwise."""
+def sub_for(dx, dy, n, segment, k, span):
+    """Which of the k pieces of a ring of segment's arcs (spanning span,
+    arc_span) the vector points into, or None before SUB_ZONE. The pieces
+    split the span clockwise."""
     if segment is None or k <= 0 or n <= 0 or math.hypot(dx, dy) < SUB_ZONE:
         return None
-    step, span = 360.0 / n, arc_span(n)
-    ang = math.degrees(math.atan2(dx, -dy)) % 360
-    start = (segment * step - span / 2) % 360
-    off = (ang - start) % 360
+    off = _into_arcs(dx, dy, n, segment, span)
     if off >= span:
         return None
     return min(int(off // (span / k)), k - 1)
 
 
-def within_arcs(dx, dy, n, segment) -> bool:
-    """Out past the circle, inside the span of segment's arcs."""
+def within_arcs(dx, dy, n, segment, span) -> bool:
+    """Out past the circle, inside the span of segment's arcs (arc_span):
+    with arcs around the whole circle, anywhere out there."""
     if segment is None or n <= 0 or math.hypot(dx, dy) < SUB_ZONE:
         return False
-    step, span = 360.0 / n, arc_span(n)
-    ang = math.degrees(math.atan2(dx, -dy)) % 360
-    return (ang - (segment * step - span / 2)) % 360 < span
+    return _into_arcs(dx, dy, n, segment, span) < span
+
+
+def _into_arcs(dx, dy, n, segment, span) -> float:
+    """Degrees clockwise from where segment's arcs begin to the vector, 0 up to 360."""
+    ang = math.degrees(math.atan2(dx, -dy))
+    off = (ang - (segment * 360.0 / n - span / 2)) % 360.0
+    return off if off < 360.0 else 0.0           # a hair below 0 comes back as 360.0
 
 
 def half_for(dx, dy, n, segment):
@@ -839,14 +1036,15 @@ class GestureTracker:
         level = min(level, len(rings) - 1)
         if level > len(path):
             level = len(path)            # a ring is only open once the one before it has a piece
-        piece = sub_for(self.dx, self.dy, self.n, seg, len(rings[level]))
+        piece = sub_for(self.dx, self.dy, self.n, seg, len(rings[level]), arc_span(self.n, len(tree)))
         if piece is None:
             return path[:level + 1]
         return path[:level] + [piece]
 
     def _update(self):
         seg = segment_for(self.dx, self.dy, self.n)
-        if self.segment in self._subs and within_arcs(self.dx, self.dy, self.n, self.segment):
+        if self.segment in self._subs and within_arcs(self.dx, self.dy, self.n, self.segment,
+                                                      arc_span(self.n, len(self._subs[self.segment]))):
             seg = self.segment            # out on its arcs, which may be wider than the place
         path = self._path(seg)
         half = None
@@ -1123,6 +1321,7 @@ class PieOverlay(QWidget):
             n and self.segment is not None and self.segment < n) else []
         if rings:
             step = 360.0 / n
+            span = arc_span(n, len(rings[0]))
             small = QFont(font)
             small.setPixelSize(theme.TYPE["body"])
             p.setFont(small)
@@ -1133,7 +1332,6 @@ class PieOverlay(QWidget):
                 picked = self.path[level] if level < len(self.path) else None
                 k = len(pieces)
                 for j, ch in enumerate(pieces):
-                    span = arc_span(n)
                     a0 = self.segment * step - span / 2 + j * span / k        # clockwise from 12 o'clock
                     shape = QPainterPath()
                     shape.arcMoveTo(outer, 90 - a0)
@@ -1147,7 +1345,16 @@ class PieOverlay(QWidget):
                     rr = (r_in + r_out) / 2
                     lx, ly = c.x() + math.sin(mid) * rr, c.y() - math.cos(mid) * rr
                     p.setPen(ink if j == picked else white)
-                    p.drawText(QRectF(lx - 50, ly - 14, 100, 28), Qt.AlignmentFlag.AlignCenter, ch.get("name", ""))
+                    # The name inside its piece, never across the seam to the next one.
+                    size, lines, line_h, widest = piece_label(small.toString(), ch.get("name", ""), r_in, r_out,
+                                                              round(a0 % 360, 3), span / k)
+                    if size != small.pixelSize():
+                        smaller = QFont(small)
+                        smaller.setPixelSize(size)
+                        p.setFont(smaller)
+                    h, w = max(28, len(lines) * line_h), max(100, widest + 2)
+                    p.drawText(QRectF(lx - w / 2, ly - h / 2, w, h), Qt.AlignmentFlag.AlignCenter, "\n".join(lines))
+                    p.setFont(small)
             p.setFont(font)
         if self.title:
             self._paint_title(p, c, font)
@@ -1274,9 +1481,10 @@ class PieOverlay(QWidget):
         n = len(self.modes)
         if not n or self.segment is None or self.segment >= n:
             return False
-        if not pieces_along(self.modes[self.segment].get("children"), self.path):
+        rings = pieces_along(self.modes[self.segment].get("children"), self.path)
+        if not rings:
             return False
-        mid, span = self.segment * 360.0 / n, arc_span(n)          # clockwise from 12 o'clock
+        mid, span = self.segment * 360.0 / n, arc_span(n, len(rings[0]))     # clockwise from 12 o'clock
         return mid + span / 2 > 90 and mid - span / 2 < 180
 
     def _paint_title(self, p, c, font):
@@ -1512,6 +1720,7 @@ class LiveCard(QWidget):
         self.place = ""          # the place the dictation goes to; "" = the centre
         self.centre_name = tr("Verbatim")   # what the centre does (centre_label)
         self.elapsed = ""
+        self.edit = False        # clicked: the words open to edit at the release (EditCard)
         self.scroll = 0.0        # pixels scrolled up from the end; 0 follows the newest words
         self._fresh = len(self.text)   # where the words still fading in begin
         self._shown_h = 0.0      # height of the text last drawn
@@ -1539,7 +1748,7 @@ class LiveCard(QWidget):
         """p (screen) is on the card or within margin of it."""
         return self.isVisible() and self.geometry().adjusted(-margin, -margin, margin, margin).contains(p)
 
-    def set_content(self, text=None, place=None, elapsed=None):
+    def set_content(self, text=None, place=None, elapsed=None, edit=None):
         changed = False
         if text is not None and text != self.text:
             if self.isVisible() and text.startswith(self.text) and self.text:
@@ -1555,7 +1764,7 @@ class LiveCard(QWidget):
                 self.scroll += max(0.0, grew)   # read further up: those lines stay where they are
             self.text = text
             changed = True
-        for name, value in (("place", place), ("elapsed", elapsed)):
+        for name, value in (("place", place), ("elapsed", elapsed), ("edit", edit)):
             if value is not None and value != getattr(self, name):
                 setattr(self, name, value)
                 changed = True
@@ -1618,7 +1827,7 @@ class LiveCard(QWidget):
         box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         ground = QColor(theme.SURFACE)
         ground.setAlpha(245)
-        p.setPen(QPen(QColor(theme.LINE_STRONG), 1))
+        p.setPen(QPen(QColor(theme.SIGNAL), 2) if self.edit else QPen(QColor(theme.LINE_STRONG), 1))
         p.setBrush(ground)
         p.drawRoundedRect(box, 18, 18)
         pad, w = self.PAD, self.width() - 2 * self.PAD
@@ -1647,7 +1856,8 @@ class LiveCard(QWidget):
         # Foot: how to get the circle back, scroll, or throw it all away.
         foot = QRectF(pad, self.height() - pad - self._foot_h(), w, self._foot_h())
         p.drawText(foot, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                   tr("Out: the circle · Wheel: scroll · Esc: discard"))
+                   tr("Let go: edit the text · Esc: discard") if self.edit
+                   else tr("Out: the circle · Wheel: scroll · Esc: discard"))
         # The text: all of it, its end in view unless scrolled up. New words
         # fade in while the lines above glide up to make room.
         area = self._area()
@@ -1684,6 +1894,133 @@ class LiveCard(QWidget):
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(theme.LINE_STRONG))
             p.drawRoundedRect(QRectF(self.width() - pad / 2 - 2, y, 3, bar_h), 1.5, 1.5)
+        p.end()
+
+
+class EditCard(QWidget):
+    """The words of a take whose LiveCard was clicked, to edit before they
+    go on (gui.MainWindow._on_edit_take): where the card was, wider, with
+    the focus. Enter sends them (sent), Shift+Enter starts a new line,
+    Escape throws them away (discarded)."""
+
+    sent = pyqtSignal(str)
+    discarded = pyqtSignal()
+    PAD = LiveCard.PAD
+    HEAD_H = LiveCard.HEAD_H
+    WIDTH = int(CARD_SIDE * 1.5)
+
+    def __init__(self):
+        import theme
+        from PyQt6.QtWidgets import QFrame, QPlainTextEdit
+        flags = Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
+        super().__init__(None, flags)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.place = ""
+        self.centre_name = tr("Verbatim")
+        self.edit = QPlainTextEdit(self)
+        self.edit.setFrameShape(QFrame.Shape.NoFrame)
+        font = QFont()
+        font.setPixelSize(_type("lead"))
+        self.edit.setFont(font)
+        self.edit.setStyleSheet(
+            f"QPlainTextEdit {{ background: transparent; color: {theme.TEXT}; "
+            f"selection-background-color: {theme.SIGNAL}; selection-color: {theme.INK}; }}"
+            f"QScrollBar:vertical {{ width: 6px; background: transparent; margin: 0; }}"
+            f"QScrollBar::handle:vertical {{ background: {theme.LINE_STRONG}; border-radius: 3px; min-height: 24px; }}"
+            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
+            "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }")
+        self.edit.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.edit.installEventFilter(self)
+        self.resize(self.WIDTH, CARD_SIDE)
+
+    def open(self, text: str, place: str, centre_name: str, spot: QPoint):
+        """Show the words with the cursor at their end, the card's top left
+        at spot (where the LiveCard was), inside the screen."""
+        from PyQt6.QtGui import QTextCursor
+        self.place, self.centre_name = place, centre_name
+        self.edit.setPlainText(text)
+        self.edit.moveCursor(QTextCursor.MoveOperation.End)
+        screen = QGuiApplication.screenAt(spot) or QGuiApplication.primaryScreen()
+        g = screen.availableGeometry()
+        doc_h = self.edit.fontMetrics().lineSpacing() * max(3, self._lines(text)) + 12
+        h = int(min(max(CARD_SIDE, self._chrome_h() + doc_h), g.height() * 0.7))
+        self.resize(self.WIDTH, h)
+        x = min(max(spot.x(), g.left()), g.right() - self.WIDTH)
+        y = min(max(spot.y(), g.top()), g.bottom() - h)
+        self.move(x, y)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        self.edit.setFocus()
+
+    def _lines(self, text):
+        fm = self.edit.fontMetrics()
+        width = self.WIDTH - 2 * self.PAD - 8
+        return sum(max(1, math.ceil(fm.horizontalAdvance(line) / width)) for line in (text or "").split("\n"))
+
+    def _foot_h(self):
+        f = QFont()
+        f.setPixelSize(_type("caption"))
+        return QFontMetrics(f).height() + 4
+
+    def _chrome_h(self):
+        return 2 * self.PAD + self.HEAD_H + 20 + self._foot_h()
+
+    def resizeEvent(self, event):
+        pad = self.PAD
+        top = pad + self.HEAD_H + 10
+        self.edit.setGeometry(pad - 4, top, self.width() - 2 * pad + 8,
+                              self.height() - top - pad - self._foot_h() - 10)
+        super().resizeEvent(event)
+
+    def eventFilter(self, obj, event):
+        from PyQt6.QtCore import QEvent
+        if obj is self.edit and event.type() == QEvent.Type.KeyPress:
+            key, shift = event.key(), bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not shift:
+                text = self.edit.toPlainText()
+                self.hide()
+                self.sent.emit(text)
+                return True
+            if key == Qt.Key.Key_Escape:
+                self.hide()
+                self.discarded.emit()
+                return True
+        return super().eventFilter(obj, event)
+
+    def paintEvent(self, event):
+        import theme
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        ground = QColor(theme.SURFACE)
+        ground.setAlpha(250)
+        p.setPen(QPen(QColor(theme.SIGNAL), 2))
+        p.setBrush(ground)
+        p.drawRoundedRect(box, 18, 18)
+        pad, w = self.PAD, self.width() - 2 * self.PAD
+        head = QFont(theme.heading_family() or QFont().family())
+        head.setPixelSize(_type("body"))
+        head.setWeight(QFont.Weight.Bold)
+        small = QFont()
+        small.setPixelSize(_type("caption"))
+        cy = pad + self.HEAD_H / 2
+        p.setFont(head)
+        label = self.place or self.centre_name
+        chip_w = QFontMetrics(head).horizontalAdvance(label) + 22
+        chip = QRectF(pad, cy - 12, min(chip_w, w - 80), 24)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(theme.SIGNAL if self.place else theme.SURFACE_HIGH))
+        p.drawRoundedRect(chip, 12, 12)
+        p.setPen(QColor(theme.INK if self.place else theme.TEXT))
+        p.drawText(chip, Qt.AlignmentFlag.AlignCenter, label)
+        p.setFont(small)
+        p.setPen(QColor(theme.TEXT_FAINT))
+        p.drawText(QRectF(pad, cy - 12, w, 24), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                   tr("Edit"))
+        foot = QRectF(pad, self.height() - pad - self._foot_h(), w, self._foot_h())
+        p.drawText(foot, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                   tr("Enter: send · Shift+Enter: new line · Esc: discard"))
         p.end()
 
 
@@ -1863,6 +2200,18 @@ class RingEditor(QWidget):
             self.touched = True
             self.update()
             self.changed.emit()
+
+    def put(self, entry_id, place):
+        """entry_id onto a place of the circle, as if dropped there; the
+        circle's, also while a tile is shown."""
+        self._slots = drop(self._slots, entry_id, place)
+        self.touched = True
+        self.update()
+        self.changed.emit()
+
+    def circle_places(self) -> list:
+        """The circle's places as entries (circle_places), also while a tile is shown."""
+        return circle_places(dict(self.cfg, pie_tiles=self.tiles), self._slots, self.modes)
 
     def set_count(self, n):
         """4, 6 or 8 places, of the open tile or of the circle. A circle

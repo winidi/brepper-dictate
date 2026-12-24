@@ -1,0 +1,81 @@
+# German function words: weak/unstressed in running speech, stressed at clause end.
+# Columns: word  class  form  [final form]
+der     u    d eː ɐ
+die     u    d iː
+das     u    d a s
+des     u    d ɛ s
+dem     u    d eː m
+den     u    d eː n
+ein     u    aɪ n
+eine    u    aɪ n ə
+einen   u    aɪ n ə n
+einem   u    aɪ n ə m
+einer   u    aɪ n ɐ
+eines   u    aɪ n ə s
+und     u    ʊ n t
+oder    u    oː d ɐ
+aber    u    aː b ɐ
+denn    u    d ɛ n
+weil    u    v aɪ l
+dass    u    d a s
+wenn    u    v ɛ n
+ob      u    ɔ p
+als     u    a l s
+wie     u    v iː
+in      u    ɪ n
+im      u    ɪ m
+an      u    a n
+am      u    a m
+auf     u    aʊ f
+aus     u    aʊ s
+bei     u    b aɪ
+beim    u    b aɪ m
+mit     u    m ɪ t
+nach    u    n aː x
+seit    u    z aɪ t
+von     u    f ɔ n
+vom     u    f ɔ m
+vor     u    f oː ɐ
+zu      u    ts uː
+zum     u    ts ʊ m
+zur     u    ts uː ɐ
+über    u    yː b ɐ
+unter   u    ʊ n t ɐ
+für     u    f yː ɐ
+um      u    ʊ m
+durch   u    d ʊ ʁ ç
+bis     u    b ɪ s
+ist     uf   ɪ s t          ˈɪ s t
+sind    uf   z ɪ n t        z ˈɪ n t
+war     uf   v aː ɐ         v ˈaː ɐ
+waren   uf   v aː ʁ ə n     v ˈaː ʁ ə n
+hat     uf   h a t          h ˈa t
+haben   uf   h aː b ə n     h ˈaː b ə n
+wird    uf   v ɪ ʁ t        v ˈɪ ʁ t
+werden  uf   v eː ɐ d ə n   v ˈeː ɐ d ə n
+kann    uf   k a n          k ˈa n
+ich     u    ɪ ç
+du      u    d uː
+er      u    eː ɐ
+sie     u    z iː
+es      u    ɛ s
+wir     u    v iː ɐ
+ihr     u    iː ɐ
+sich    u    z ɪ ç
+mir     u    m iː ɐ
+dir     u    d iː ɐ
+mich    u    m ɪ ç
+dich    u    d ɪ ç
+uns     u    ʊ n s
+euch    u    ɔɪ ç
+ihm     u    iː m
+ihn     u    iː n
+man     u    m a n
+so      u    z oː
+da      u    d aː
+mal     u    m aː l
+doch    u    d ɔ x
+noch    u    n ɔ x
+nur     u    n uː ɐ
+auch    u    aʊ x
+schon   u    ʃ oː n

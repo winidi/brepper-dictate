@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Dictate GUI — PyQt6 tray app for voice dictation (Linux, Windows, macOS)."""
+import contextlib
 import html
 import math
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -16,14 +18,14 @@ from datetime import datetime
 # pythonw.exe, which the Windows Start Menu shortcut uses, starts without a
 # console: sys.stdout and sys.stderr are None, and anything that prints fails.
 # The model downloads did ("'NoneType' object has no attribute 'write'" from
-# huggingface_hub's progress bar, issue #20). Send such output nowhere instead.
+# a download's progress bar, issue #20). Send such output nowhere instead.
 for _stream in ("stdout", "stderr"):
     if getattr(sys, _stream) is None:
         setattr(sys, _stream, open(os.devnull, "w", encoding="utf-8"))
 
 import numpy as np
 from PyQt6 import sip
-from PyQt6.QtCore import QBuffer, QIODevice, QPoint, QRect, QRectF, Qt, QObject, QTimer, QUrl, pyqtSignal
+from PyQt6.QtCore import QBuffer, QEvent, QIODevice, QPoint, QRect, QRectF, Qt, QObject, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import (QAction, QColor, QCursor, QDesktopServices, QFont, QFontMetrics, QGuiApplication, QIcon,
                          QImage, QPainter, QPen, QPixmap)
 from PyQt6.QtWidgets import (
@@ -37,19 +39,30 @@ from pynput import keyboard, mouse
 
 import address_copy
 import answer
+import assist_ui
 import bot
 import device_link
 import capslock
+import cloud_ui
 import conversations
 import core
+import face
+import fetch
 import history
 import i18n
+import lesson
+import live_ui
+import loads
+import local_model
+import misheard
+import pc_place
 import phone_link
 import pie
 import polish
 import star_ask
 import store_consent
 import theme
+import tidy
 import updater
 import wm
 from i18n import tr
@@ -79,6 +92,9 @@ SILENT_PEAK = 300    # out of 32768; below this a recording is silence, speech i
 TOO_SHORT_S = 0.5    # a recording shorter than this cannot hold a word
 TAP_S = 0.3          # the hotkey pressed this briefly, with no other key or click, is a tap
 DOUBLE_TAP_S = 0.4   # a second tap this soon after the first: Brepper pauses, or goes on
+TYPES_S = 1.5        # so long after a key the person counts as typing: Shift may be for the next capital letter
+DO_KEY_WAIT_MS = 250 # the key of "Do it" held alone this long before it records: Shift for a capital letter is not a task
+GOES_ON_S = 150                            # seconds after an answer in which words for "Do it" may belong to it (_goes_on_in)
 PAUSE_SIGN_MS = 1500 # how long the sign of a pause stays beside the pointer
 
 PROGRESS_STEPS = 1000   # progress bar resolution (0.1 %)
@@ -169,6 +185,11 @@ def source_picture(source, cfg, picture=True):
 def is_left_click(k) -> bool:
     """The left mouse button, from pynput or from evdev."""
     return k == ("mouse", "left") or getattr(k, "code", None) == BTN_LEFT
+
+
+def is_mouse(k) -> bool:
+    """A mouse button, from pynput or from evdev (BTN_LEFT and the seven after it)."""
+    return isinstance(k, tuple) and k[:1] == ("mouse",) or BTN_LEFT <= (getattr(k, "code", None) or 0) < BTN_LEFT + 8
 
 
 def is_middle_click(k) -> bool:
@@ -410,6 +431,8 @@ class Bridge(QObject):
     quiet_started = pyqtSignal()              # an entry without an answer went to its agent: ready again
     mode_changed = pyqtSignal(object)         # pie segment index or None
     live_text = pyqtSignal(str)               # all heard so far in the running take (core.start_live_take)
+    spot_words = pyqtSignal(str, float, str, str, str, str)   # Spot: words, seconds, page address, window title, Brepper Online draft id and text
+    edit_take = pyqtSignal(str, object)       # the text card was clicked: the words to edit, how they go on (_on_edit_take)
     error = pyqtSignal(str)
     notify = pyqtSignal(str, str, int)   # msg, urgency, timeout_ms
     capslock_done = pyqtSignal(bool, str)   # managed flag, message: result of the worker thread
@@ -425,6 +448,11 @@ class Bridge(QObject):
     update_checked = pyqtSignal(object, str, bool)   # updater.Update or None, error, asked by the user
     update_done = pyqtSignal(object, str)   # restart command (list) or None, error
     store_request = pyqtSignal(str, object, object)   # store_consent.ASKED / STOPPED, cfg, /api/privacy
+    do_key_press = pyqtSignal()               # the key of "Do it" (do_key) went down
+    stop_task = pyqtSignal()                  # Esc, or "stop" said to "Do it": the task at work ends
+    do_key_release = pyqtSignal()             # ... and up
+    live_key = pyqtSignal()                   # the key of the live session (live_key) went down
+    did = pyqtSignal(bool, str)               # "Do it" carried out a short command, or could not: for the set-up
 
 
 class ForeignFocus:
@@ -468,6 +496,77 @@ class ForeignFocus:
                 u.SetForegroundWindow(self.hwnd)
 
 
+def spot_offer_due(cfg, placed) -> bool:
+    """Does "Put Spot on the circle" open by itself? Signed in to Trail, never
+    asked before, and Spot on no place yet (placed: on the circle or in a
+    tile, as whoever asks has the circle)."""
+    return bool(cfg.get("trail_token")) and not cfg.get("trail_spot_offered") and not placed
+
+
+class SpotPlaceDialog(QDialog):
+    """Which place of the circle Spot (or another entry, name) gets: the places as they are (an
+    empty one first, chosen already), one picked. Nothing changes here;
+    whoever opens it puts Spot on .place() when it is accepted. signed_in:
+    opened right after signing in to Trail, and says so. Gone once closed,
+    and closed when its parent hides: nobody would find it again."""
+
+    def __init__(self, places, signed_in=False, parent=None, name="Spot"):
+        """places: what sits on each place of the circle (pie.circle_places)."""
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.setWindowTitle(tr("Put {name} on the circle", name=name))
+        v = QVBoxLayout(self)
+        v.setContentsMargins(20, 18, 20, 14)
+        if signed_in:
+            v.addWidget(QLabel(tr("You are signed in to Trail.")))
+        # The menu path in one piece: it does not wrap at its ">".
+        question = QLabel(tr("Which place should {name} get? What is there now stays available under "
+                             "Settings\u00a0>\u00a0Circle.", name=name))
+        question.setWordWrap(True)
+        v.addWidget(question)
+        names = pie.PLACE_NAMES[len(places)]
+        v.addSpacing(theme.SPACE["xs"])
+        self.group = QButtonGroup(self)          # the button's id is its place on the circle
+        # The empty places first: Spot there takes nothing away.
+        for i in sorted(range(len(places)), key=lambda i: places[i] is not None):
+            what = places[i]["name"].replace("&", "&&") if places[i] else tr("empty")    # "&" is no shortcut here
+            choice = QRadioButton(f"{tr(names[i])}: {what}")
+            self.group.addButton(choice, i)
+            v.addWidget(choice)
+        v.addSpacing(theme.SPACE["s"])
+        buttons = QDialogButtonBox()
+        self.put_btn = buttons.addButton(tr("Put {name} here", name=name), QDialogButtonBox.ButtonRole.AcceptRole)
+        later = buttons.addButton(tr("Later"), QDialogButtonBox.ButtonRole.RejectRole)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        v.addWidget(buttons)
+        # Enter on a place puts Spot there. Set once the button is in the
+        # dialog: before, Qt has no dialog to tell and forgets it.
+        self.put_btn.setDefault(True)
+        if None in places:
+            self.group.buttons()[0].setChecked(True)
+            self.group.buttons()[0].setFocus()
+        else:
+            # Nothing chosen yet: a focus ring on the first place would look chosen.
+            later.setFocus()
+        self.put_btn.setEnabled(self.place() is not None)
+        self.group.idToggled.connect(lambda *_: self.put_btn.setEnabled(self.place() is not None))
+        if parent is not None:
+            parent.installEventFilter(self)
+
+    def eventFilter(self, obj, event):
+        # The parent hidden by the app (the Spot window gone, the settings
+        # closed), not minimised: the question goes with it, as "Later".
+        if (obj is self.parent() and event.type() == QEvent.Type.Hide and not event.spontaneous()
+                and self.isVisible()):
+            self.reject()
+        return False
+
+    def place(self):
+        """The place picked (its number on the circle), or None."""
+        return self.group.checkedId() if self.group.checkedButton() else None
+
+
 class SettingsDialog(QDialog):
     # Bridge signals for the background download threads.
     _dl_status = pyqtSignal(str)
@@ -480,12 +579,17 @@ class SettingsDialog(QDialog):
     # the written-text switch, saved at once without waiting for Save.
     polish_source_ready = pyqtSignal(dict)
     bot_ready = pyqtSignal(dict)        # bot settings that passed the connection test
+    # Signed in to Trail or out: {"trail_token", "trail_handle"}, and
+    # "trail_spot_offered" once the question where Spot goes came. Saved at
+    # once, so Cancel does not take them back.
+    trail_ready = pyqtSignal(dict)
+    assist_switched = pyqtSignal(dict)  # Recall or "Do it" switched on or off, or paused: counts at once
 
     POLISH_SOURCE_KEYS = ("polish_enabled", "polish_backend", "polish_external_url",
                           "polish_external_model", "polish_external_key",
                           "polish_model", "polish_device")
 
-    TAB_GENERAL, TAB_CIRCLE, TAB_POLISH, TAB_BOT, TAB_ADVANCED = range(5)
+    TAB_GENERAL, TAB_CIRCLE, TAB_POLISH, TAB_BOT, TAB_ASSIST, TAB_ADVANCED = range(6)
     # One size for every page (wider than the main window, with room at
     # the sides); a long page scrolls inside it.
     SIZE = (1000, 900)
@@ -513,7 +617,7 @@ QFrame#agentCard {{ background: {theme.SURFACE}; border-radius: 14px; }}
 QFrame#agentCard QLineEdit, QFrame#agentCard QPlainTextEdit, QFrame#agentCard QComboBox {{ background: {theme.INK}; }}
 QWidget#sectionRow {{ border-top: 1px solid {theme.LINE}; }}
 QWidget#entryCard QLineEdit, QWidget#entryCard QPlainTextEdit, QWidget#entryCard QComboBox {{ background: {theme.INK}; }}
-QPushButton#addEntry {{ border-radius: 3px; background: {theme.SURFACE_HIGH}; border: 1px solid {theme.LINE_STRONG};
+QPushButton#addEntry {{ border-radius: {theme.RADIUS['field']}px; background: {theme.SURFACE_HIGH}; border: 1px solid {theme.LINE_STRONG};
                        padding: 5px 12px 5px 9px; font-size: {ty['body']}px; }}
 QPushButton#addEntry:hover {{ border-color: {theme.TEXT_MUTED}; }}
 QPushButton#addEntry:focus {{ border: 2px solid {theme.TEXT}; padding: 4px 11px 4px 8px; }}
@@ -544,8 +648,9 @@ QPushButton#addEntry:focus {{ border: 2px solid {theme.TEXT}; padding: 4px 11px 
         self._pl_user_toggled = False   # the user clicked the written-text switch in this dialog
         self.link_code = ""             # a workstation code pasted into a field of this dialog
 
-        # Five pages: what everybody sets once (General), the circle, written
-        # text, the bot, and the knobs only some people need (Advanced).
+        # Six pages: what everybody sets once (General), the circle, written
+        # text, the bot, the optional Recall and "Do it" (assist_ui.py), and
+        # the knobs only some people need (Advanced).
         self.form = QFormLayout()        # General
         self.adv_form = QFormLayout()    # Advanced
         for f in (self.form, self.adv_form):
@@ -567,10 +672,12 @@ QPushButton#addEntry:focus {{ border: 2px solid {theme.TEXT}; padding: 4px 11px 
         self.tabs.addTab(self._scroll(self._build_circle_page()), tr("Circle"))
         self.tabs.addTab(self._scroll(self._build_polish_page()), tr("Written text"))
         self.tabs.addTab(self._scroll(self._build_bot_page()), tr("Bot"))
+        self.tabs.addTab(self._scroll(self._build_assist_page()), tr("Recall & Do it").replace("&", "&&"))
         self.tabs.addTab(self._scroll(self._build_advanced_page()), tr("Advanced"))
 
         self.tabs.currentChanged.connect(self._on_tab)
         self._refresh_ask_wait()
+        self._refresh_spot_offer()
         # A button on a page is as wide as its words, not as the page (theme: pills).
         for b in self.tabs.findChildren(QPushButton):
             b.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
@@ -585,7 +692,12 @@ QPushButton#addEntry:focus {{ border: 2px solid {theme.TEXT}; padding: 4px 11px 
         foot.setObjectName("settingsFoot")
         fl = QHBoxLayout(foot)
         fl.setContentsMargins(self.PAD_SIDE, 18, self.PAD_SIDE, 20)
-        fl.addWidget(buttons)
+        self.setup_btn = QPushButton(tr("Setup…"))
+        self.setup_btn.setAutoDefault(False)
+        self.setup_btn.clicked.connect(self._want_setup)
+        self.want_setup = False
+        fl.addWidget(self.setup_btn)
+        fl.addWidget(buttons, 1)
         layout.addWidget(foot)
         self._layout = layout
         self.guided_steps = []
@@ -738,7 +850,8 @@ QPushButton#addEntry:focus {{ border: 2px solid {theme.TEXT}; padding: 4px 11px 
 
     def _show(self, widget, on):
         """Show or hide a form row (field and label), whichever page it is on."""
-        for f in (self.form, self.adv_form, getattr(self, "pl_form", None), getattr(self, "entry_form", None)):
+        for f in (self.form, self.adv_form, getattr(self, "pl_form", None), getattr(self, "entry_form", None),
+                  getattr(self, "trail_form", None)):
             if f is not None and f.getWidgetPosition(widget)[0] >= 0:
                 f.setRowVisible(widget, on)
                 return
@@ -790,6 +903,8 @@ QPushButton#addEntry:focus {{ border: 2px solid {theme.TEXT}; padding: 4px 11px 
         self.provider_box = QComboBox()
         # The offline model first, the cloud and server providers follow as "Optional".
         for pid, pdef in sorted(core.PROVIDERS.items(), key=lambda kv: not kv[1].get("is_local")):
+            if pdef.get("trail") and not core.ONLINE_FOR_ALL and pid != cfg.get("provider"):
+                continue    # for Spots only for now; still listed where chosen, so Save does not switch it
             label = tr(pdef["label"]) if pdef.get("is_local") else tr("Optional: {label}", label=tr(pdef["label"]))
             self.provider_box.addItem(label, pid)
         i = self.provider_box.findData(cfg.get("provider", core.FRESH_PROVIDER))
@@ -834,7 +949,7 @@ QPushButton#addEntry:focus {{ border: 2px solid {theme.TEXT}; padding: 4px 11px 
         self._keys = {
             pid: cfg.get(pdef["key_field"], "")
             for pid, pdef in core.PROVIDERS.items()
-            if pdef.get("key_field")
+            if pdef.get("key_field") and not pdef.get("trail")     # Brepper Online: the Trail sign-in, not a key
         }
 
         self.model_box = QComboBox()
@@ -911,6 +1026,7 @@ QPushButton#addEntry:focus {{ border: 2px solid {theme.TEXT}; padding: 4px 11px 
         v.addWidget(self.hint)
         f2 = QFormLayout()
         f2.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        self._build_trail_rows(f2)
         self._section(f2, tr("Names and terms"))
         f2.addRow(self._note(tr("One per line (optional). Fixes words the recognizer spells by sound. "
                                 "\"Wrong -> Right\" replaces a word in every transcript.")))
@@ -1023,6 +1139,155 @@ QPushButton#addEntry:focus {{ border: 2px solid {theme.TEXT}; padding: 4px 11px 
         label.setTextFormat(Qt.TextFormat.RichText)
         label.setStyleSheet(theme.caption_css())
         return label
+
+    # ------------------------------------------------------------------ Trail
+    def _build_trail_rows(self, f):
+        """Signing this computer in to Brepper Trail: a page opens in the
+        browser where the sign-in is confirmed; the token is kept at once."""
+        self._section(f, tr("Trail"))
+        f.addRow(self._note(tr("Post web pages with what you say about them into Trails on brepper.com: put "
+                               "\"Spot\" on the circle.")))
+        self.trail_status = QLabel()
+        self.trail_status.setWordWrap(True)
+        self.trail_btn = QPushButton()
+        self.trail_btn.clicked.connect(self._trail_toggle)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(self.trail_status, 1)
+        row.addWidget(self.trail_btn)
+        wrap = QWidget()
+        wrap.setLayout(row)
+        f.addRow(tr("Account:"), wrap)
+        # Signed in, but Spot nowhere on the circle: one click to give it a
+        # place. An offer, not a warning.
+        self.trail_form = f
+        self.spot_offer_row = QWidget()
+        offer = QHBoxLayout(self.spot_offer_row)
+        offer.setContentsMargins(0, 0, 0, 0)
+        self.spot_offer_note = self._note("")
+        offer.addWidget(self.spot_offer_note, 1)
+        self.spot_offer_btn = QPushButton(tr("Put on the circle …"))
+        self.spot_offer_btn.clicked.connect(lambda: self._choose_spot_place())
+        offer.addWidget(self.spot_offer_btn)
+        f.addRow("", self.spot_offer_row)
+        self._spot_put = False          # a place chosen for Spot in this dialog, written by Save
+        self.trail_page_spots = QCheckBox(tr("Show when the page in the browser has Spots"))
+        self.trail_page_spots.setChecked(bool(self.cfg.get("trail_page_spots", True)))
+        self.trail_page_open = QCheckBox(tr("Open them right away"))
+        self.trail_page_open.setChecked(bool(self.cfg.get("trail_page_open", False)))
+        self.trail_page_spots.toggled.connect(self.trail_page_open.setEnabled)
+        self.trail_page_open.setEnabled(self.trail_page_spots.isChecked())
+        f.addRow(tr("Spots on pages:"), self.trail_page_spots)
+        f.addRow("", self.trail_page_open)
+        f.addRow(self._note(tr("Brepper reads the address of the tab in front from the browser's own session file "
+                               "and compares it here, on this computer. Only when the page is in one of your Trails "
+                               "does it ask Trail for its Spots.")))
+        self.trail_own_models = QCheckBox(tr("Only my own models"))
+        self.trail_own_models.setChecked(bool(self.cfg.get("trail_own_models", False)))
+        f.addRow(tr("Models:"), self.trail_own_models)
+        f.addRow(self._note(tr("Brepper then sends neither recordings nor text to the server's models: Schrifttext "
+                               "is written only by your own model, and no topic is suggested. The finished Spot "
+                               "still goes to Brepper Trail when you post it.")))
+        self._trail_pairing = None
+        self._trail_error = ""
+        self.finished.connect(lambda _r: self._trail_pairing is not None and self._trail_pairing.stop())
+        self._refresh_trail()
+
+    def _refresh_trail(self):
+        waiting = self._trail_pairing is not None and self._trail_pairing.running
+        handle = self.cfg.get("trail_handle") or ""
+        if waiting:
+            text, button = tr("Confirm in the browser that this computer may post. Waiting …"), tr("Cancel")
+        elif self.cfg.get("trail_token"):
+            text = tr("Signed in as @{handle}", handle=handle) if handle else tr("Signed in.")
+            button = tr("Sign out")
+        else:
+            text, button = self._trail_error or tr("Not signed in."), tr("Sign in")
+        self.trail_status.setText(text)
+        self.trail_status.setStyleSheet(f"color: {theme.ERROR};" if self._trail_error and not waiting else "")
+        self.trail_btn.setText(button)
+        if getattr(self, "_shown_provider", None) and core.PROVIDERS[self._shown_provider].get("trail"):
+            self.on_provider_changed()
+        self._refresh_spot_offer()
+
+    def _refresh_spot_offer(self):
+        """The line that offers Spot a place: signed in, and Spot on no place
+        of the circle as the editor has it now (a tile counts). Once a place
+        is chosen here it says that Save gives it."""
+        if not hasattr(self, "pl_ring"):        # the circle page is built after this one
+            return
+        placed = self.pl_ring.placed(pie.SPOT_ID)
+        pending = self._spot_put and placed
+        self.spot_offer_note.setText(tr("Spot gets its place when you save.") if pending
+                                     else tr("Spot is not on your circle yet."))
+        self.spot_offer_btn.setVisible(not pending)
+        self._show(self.spot_offer_row, pending or (bool(self.cfg.get("trail_token")) and not placed))
+
+    def _choose_spot_place(self, signed_in=False):
+        dlg = SpotPlaceDialog(self.pl_ring.circle_places(), signed_in, self)
+        dlg.accepted.connect(lambda: self.put_spot(dlg.place()))
+        dlg.open()
+
+    def put_spot(self, place):
+        """Spot onto a place of the circle in the editor, as a drag puts it
+        there: the editor's slots hold edits whose other half (the entries,
+        the centre) only Save writes, so Save writes this too and Cancel
+        drops it with them."""
+        self._spot_put = True
+        self.pl_ring.put(pie.SPOT_ID, place)
+
+    def _trail_toggle(self):
+        import spot_window
+        import trail_client
+        self._trail_error = ""
+        if self._trail_pairing is not None and self._trail_pairing.running:
+            self._trail_pairing.stop()
+            self._trail_pairing.running = False
+        elif self.cfg.get("trail_token"):
+            # Signed out: the token is forgotten here, and revoked on the server where that works.
+            client = trail_client.TrailClient.from_config(self.cfg)
+
+            def revoke():
+                try:
+                    client.sign_out()
+                except Exception as e:       # noqa: BLE001 — the token is forgotten here either way
+                    core.log.info("trail sign-out on the server: %s", getattr(e, "code", "") or type(e).__name__)
+            threading.Thread(target=revoke, daemon=True).start()
+            self._trail_set({"trail_token": "", "trail_handle": ""})
+        else:
+            if self._trail_pairing is None:
+                self._trail_pairing = spot_window.Pairing(self)
+                self._trail_pairing.done.connect(self.trail_paired)
+                self._trail_pairing.failed.connect(self._trail_failed)
+            self._trail_pairing.start(trail_client.base_url(self.cfg))
+        self._refresh_trail()
+
+    def trail_paired(self, got):
+        """Signed in, here or from the Spot window while this dialog is open:
+        kept at once, and the question where Spot goes when it is due, with
+        the circle as edited here."""
+        values = {"trail_token": got.get("device_token") or "",
+                  "trail_handle": (got.get("me") or {}).get("handle") or ""}
+        due = spot_offer_due(dict(self.cfg, **values), self.pl_ring.placed(pie.SPOT_ID))
+        if due:
+            values["trail_spot_offered"] = True
+        self._trail_set(values)
+        if due:
+            self._choose_spot_place(signed_in=True)
+
+    def _trail_failed(self, message):
+        self._trail_error = message
+        self._refresh_trail()
+
+    def _trail_set(self, values):
+        self.cfg.update(values)
+        self.trail_ready.emit(dict(values))
+        self._refresh_trail()
+
+    def _want_setup(self):
+        """Saves what is in the dialog and opens the set-up next."""
+        self.want_setup = True
+        self.accept()
 
     def _want_link(self):
         """Saves what is in the dialog and opens "Use a workstation" next."""
@@ -1152,7 +1417,7 @@ QPushButton#addEntry:focus {{ border: 2px solid {theme.TEXT}; padding: 4px 11px 
             "the same window context, web search, and the tools in {file}.\n"
             "It shows in \"Ask your bot\" in the circle.", file=str(claude_code.MCP_FILE)))
         cf.addRow(self.claude_enabled)
-        self.claude_own = QCheckBox(tr("Use my own Claude setup: my connectors (e.g. Gmail), skills and settings"))
+        self.claude_own = QCheckBox(tr("Use my own Claude setup (connectors, skills, settings)"))
         self.claude_own.setChecked(claude_code.own_setup(self.cfg))
         self.claude_own.setToolTip(tr(
             "Claude then brings what you set up for it: the connectors you added at claude.ai\n"
@@ -1214,7 +1479,7 @@ QPushButton#addEntry:focus {{ border: 2px solid {theme.TEXT}; padding: 4px 11px 
         gf = QFormLayout()
         gf.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self._section(gf, tr("What the bot gets"))
-        self.bot_context = QCheckBox(tr("Send the window with the question (program, title, browser address, marked text)"))
+        self.bot_context = QCheckBox(tr("Send the window with it (program, title, address, marked text)"))
         self.bot_context.setChecked(bool(self.cfg.get("bot_send_context", True)))
         gf.addRow(self.bot_context)
         self.bot_screenshot = QCheckBox(tr("Also send a picture of the window (the bot needs a model that reads images)"))
@@ -1694,8 +1959,16 @@ QPushButton#addEntry:focus {{ border: 2px solid {theme.TEXT}; padding: 4px 11px 
                     "window at the pointer. Set up agents on the Bot page.",
         pie.ASK_NOPIC_ID: "Asks your agent without a picture of the window: for \"put this on my list\" and "
                           "the like.",
+        pie.SPOT_ID: "Brepper Trail: the page in front and what you say about it open in the Spot window, "
+                     "ready to post into a Trail. Click it while speaking and the window shows your words at "
+                     "once. Sign in under General > Trail.",
         pie.VERBATIM_ID: "Types what you said as spoken, on one line, without a model. For when the centre "
                          "gives written text (Centre, above).",
+        pie.RECALL_ID: "Finds again what you read on the web: ask \"Where did I read that about …?\" and the page "
+                       "opens at the passage. Switch it on under Recall & Do it.",
+        pie.PC_ID: "Does what you say on this computer: \"Open the calculator\", \"louder\", \"search YouTube for "
+                   "…\". It asks before it sends or deletes. Press Esc, and it stops. Switch it "
+                   "on under Recall & Do it.",
     }
 
     _OWN_PLACEHOLDER = ("What should happen to your words? E.g. \"Rewrite this as a formal letter.\" or "
@@ -1744,8 +2017,8 @@ QPushButton#addEntry:focus {{ border: 2px solid {theme.TEXT}; padding: 4px 11px 
             self.entry_info.show()
             for w in widgets:
                 self._show(w, False)
-            if entry_id == pie.VERBATIM_ID:
-                return                         # no model, nothing to tell it
+            if entry_id in (pie.SPOT_ID, pie.VERBATIM_ID, *pie.ASSIST_IDS):
+                return                           # nothing to instruct
             self.entry_instr.blockSignals(True)
             self.entry_instr.setPlainText(self._builtin_instr.get(entry_id) or self._builtin_shown(entry_id))
             self.entry_instr.setPlaceholderText(tr(self._BUILTIN_PLACEHOLDER.get(
@@ -2067,6 +2340,32 @@ QPushButton#addEntry:focus {{ border: 2px solid {theme.TEXT}; padding: 4px 11px 
         if hasattr(self, "ask_wait_row"):
             self.ask_wait_row.setVisible(self.pl_ring.waiting_ask())
 
+    # ------------------------------------------------------------------ Recall and "Do it"
+    def _build_assist_page(self):
+        page = assist_ui.AssistPage(self.cfg, getattr(self.parent(), "assist", None), None, self._note, self._section)
+        page.placed = self.pl_ring.placed
+        page.switched.connect(self._on_assist_switched)
+        page.wants_place.connect(self._choose_assist_place)
+        page.live = live_ui.LiveSettings(page.form, self.cfg, self._note, self._section, getattr(self.parent(), "live", None), page,
+                                         before=page.extension_title)
+        page.live.switched.connect(self._on_assist_switched)
+        self.pl_ring.changed.connect(page.refresh)
+        self.assist_page = page
+        return page
+
+    def _on_assist_switched(self, values):
+        """One of the two switched on or off, or paused: at once, also in the
+        circle's editor, where its entry stops waiting."""
+        self.pl_ring.cfg = {**self.pl_ring.cfg, **values}
+        self.pl_ring.set_modes(list(self._modes))
+        self.assist_switched.emit(dict(values))
+
+    def _choose_assist_place(self, entry_id):
+        dlg = SpotPlaceDialog(self.pl_ring.circle_places(), False, self,
+                              name=pie.assist_entry(self.cfg, entry_id)["name"])
+        dlg.accepted.connect(lambda: self.pl_ring.put(entry_id, dlg.place()))
+        dlg.open()
+
     def _on_tab(self, index):
         """Back on the circle: it shows the agents as the Bot page has them now."""
         if index == self.TAB_CIRCLE and hasattr(self, "bot_url"):
@@ -2316,6 +2615,7 @@ QPushButton#addEntry:focus {{ border: 2px solid {theme.TEXT}; padding: 4px 11px 
         v.addWidget(self.entry_box)
         self.pl_ring.picked.connect(self._show_entry)
         self.pl_ring.changed.connect(self._refresh_place_note)
+        self.pl_ring.changed.connect(self._refresh_spot_offer)
         v.addStretch()
         return page
 
@@ -2658,19 +2958,20 @@ QPushButton#addEntry:focus {{ border: 2px solid {theme.TEXT}; padding: 4px 11px 
         pdef = core.PROVIDERS[pid]
         self._shown_provider = pid
         is_local = pdef.get("is_local", False)
+        trail = bool(pdef.get("trail"))         # Brepper Online: signed in under Trail, no key
 
         # HTTP-provider widgets
-        if not is_local:
+        if not is_local and not trail:
             self.api_key_label.setText(tr("{label} API key:", label=tr(pdef["label"])).rstrip(":"))
             self.api_key_edit.setText(self._keys.get(pid, ""))
             self.api_key_edit.setPlaceholderText(f"{pdef['key_prefix']}...")
 
         # Toggle row visibility. QFormLayout.setRowVisible(widget, bool) hides
         # both the field and its label.
-        self._show(self.api_key_wrap, not is_local)
+        self._show(self.api_key_wrap, not is_local and not trail)
         self._show(self.server_url_edit, pid == "dictate_server")
-        self._show(self.model_box, len(pdef["models"]) > 1 or not is_local)
-        self._show(self.test_btn, not is_local)
+        self._show(self.model_box, (len(pdef["models"]) > 1 or not is_local) and not trail)
+        self._show(self.test_btn, not is_local and not trail)
         self._show(self.local_status_label, is_local)
         self._show(self.local_download_btn, is_local)
         self._show(self.local_progress, is_local and self._downloading_local)
@@ -2690,6 +2991,14 @@ QPushButton#addEntry:focus {{ border: 2px solid {theme.TEXT}; padding: 4px 11px 
             self.hint.setText(tr(
                 "OpenAI key: <a href='https://platform.openai.com/api-keys'>platform.openai.com/api-keys</a>."
             ))
+        elif trail:
+            what = (tr("Brepper's own speech recognition on brepper.com, for a computer without a local model. "
+                       "It uses your Trail account.") if core.ONLINE_FOR_ALL else
+                    tr("Brepper's own speech recognition on brepper.com, for now only for Spots: for everything "
+                       "else choose another one here. It uses your Trail account."))
+            self.hint.setText(what + " " + (
+                tr("Signed in as @{handle}.", handle=self.cfg.get("trail_handle") or "?")
+                if self.cfg.get("trail_token") else tr("Not signed in yet: sign in under Trail below first.")))
         else:
             self.hint.setText(tr(
                 "Get a free Groq API key at <a href='https://console.groq.com'>console.groq.com</a>."
@@ -2706,7 +3015,7 @@ QPushButton#addEntry:focus {{ border: 2px solid {theme.TEXT}; padding: 4px 11px 
             installed = local_stt.model_installed(self.model_box.currentData() or "")
         except ImportError:
             self.local_status_label.setText(tr(
-                "sherpa-onnx not installed — run: pip install sherpa-onnx huggingface_hub"
+                "sherpa-onnx not installed — run: pip install sherpa-onnx"
             ))
             self.local_download_btn.setEnabled(False)
             self.local_download_btn.setText(tr("Download model (~{mb} MB)", mb=640))
@@ -2813,6 +3122,11 @@ QPushButton#addEntry:focus {{ border: 2px solid {theme.TEXT}; padding: 4px 11px 
             "local_stt_num_threads": int(self.local_threads_box.value()),
             "server_url":            self.server_url_edit.text().strip() or core.DEFAULT_CONFIG["server_url"],
             "server_token":          self._keys.get("dictate_server", ""),
+            "trail_page_spots":      self.trail_page_spots.isChecked(),
+            "trail_page_open":       self.trail_page_open.isChecked(),
+            "trail_own_models":      self.trail_own_models.isChecked(),
+            **self.assist_page.values(),
+            **self.assist_page.live.values(),
             **pc,
             **self._bot_cfg(),
         }
@@ -2931,9 +3245,11 @@ STATUS_STYLES = {
     "recording":    (theme.SIGNAL, theme.INK),
     "transcribing": (theme.WARN_SOFT, theme.WARN),
     "error":        (theme.ERROR_SOFT, theme.ERROR),
-    "paused":       (theme.ERROR_SOFT, theme.ERROR),
+    "paused":       (theme.SURFACE_HIGH, theme.TEXT_MUTED),      # asleep, not broken
 }
 
+
+FACES = {"recording": "listening", "transcribing": "thinking", "error": "sorry", "paused": "asleep"}      # face.py, beside the name
 
 HISTORY_ROWS_MAX = 1000    # newest matches shown; the search reaches the rest
 
@@ -3122,6 +3438,10 @@ class HistoryWindow(QWidget):
         self.tabs.addTab(page, tr("History"))
         self.tabs.addTab(self._build_talks_page(), tr("Conversations"))
         self.tabs.addTab(self._build_stats_page(), tr("Statistics"))
+        self.recall_page = assist_ui.RecallPage(getattr(main, "assist", None))
+        self.tabs.addTab(self.recall_page, "Recall")
+        self.tabs.currentChanged.connect(
+            lambda i: self.recall_page.load() if self.tabs.widget(i) is self.recall_page else None)
         layout = QVBoxLayout(self)
         layout.addWidget(self.tabs)
 
@@ -3150,11 +3470,13 @@ class HistoryWindow(QWidget):
         self.talk_table.doubleClicked.connect(lambda _: self._open_talk())
         v.addWidget(self.talk_table, 2)
         self.talk_meta = QLabel()
+        self.talk_meta.setTextFormat(Qt.TextFormat.PlainText)
         self.talk_meta.setStyleSheet(f"color: {theme.TEXT_MUTED};")
         self.talk_meta.setWordWrap(True)
         v.addWidget(self.talk_meta)
-        self.talk_view = QTextBrowser()
-        self.talk_view.setOpenExternalLinks(True)
+        self.talk_view = answer.QuietBrowser()
+        self.talk_view.setOpenLinks(False)
+        self.talk_view.anchorClicked.connect(self.talk_view.open_link)
         v.addWidget(self.talk_view, 3)
         buttons = QHBoxLayout()
         self.talk_open_btn = QPushButton(tr("Open in Brepper"))
@@ -3180,7 +3502,8 @@ class HistoryWindow(QWidget):
         kind = (e.get("resume") or {}).get("kind", "")
         if e.get("backend") == "webhook":
             return e.get("model") or "Webhook"      # a webhook conversation keeps its entry's name there
-        return {"claude": "Claude", "pi": "Pi"}.get(e.get("backend"), "Hermes" if kind == "hermes" else tr("Bot"))
+        return {"claude": "Claude", "pi": "Pi", "recall": "Recall", "pc": tr("Do it")}.get(
+            e.get("backend"), "Hermes" if kind == "hermes" else tr("Bot"))
 
     def _refresh_talks(self):
         try:
@@ -3375,8 +3698,8 @@ class HistoryWindow(QWidget):
         lab = self.stat_labels
         for key in ("words", "words_today", "words_week", "wpm", "dictations"):
             lab[key].setText(_number(s[key]))
-        lab["streak"].setText(tr("{n} days", n=s["streak"]))
-        lab["longest_streak"].setText(tr("{n} days", n=s["longest_streak"]))
+        lab["streak"].setText(tr("1 day") if s["streak"] == 1 else tr("{n} days", n=s["streak"]))
+        lab["longest_streak"].setText(tr("1 day") if s["longest_streak"] == 1 else tr("{n} days", n=s["longest_streak"]))
         lab["top_apps"].setText("\n".join(f"{app or tr('(unknown)')}: {_number(n)}" for app, n in s["top_apps"])
                                 or "—")
         lab["seconds"].setText(_number(round(s["seconds"] / 60)))
@@ -3416,6 +3739,14 @@ class MainWindow(QMainWindow):
         self._select_local_model()
         self.recorder = core.Recorder()
         self.bridge = Bridge()
+        self.assist = assist_ui.Assist(self.cfg, self)     # Recall and "Do it"; nothing runs while both are off
+        # The set-up (welcome.py) and its two downloads, which go on without its window (loads.py).
+        self._setup_dlg, self._plain, self._brain_values = None, "", {}
+        self.speech_load = loads.Load(self._fetch_speech, self)
+        self.brain_load = loads.Load(self._fetch_brain, self)
+        self.speech_load.finished.connect(self._on_speech_loaded)
+        self.brain_load.finished.connect(self._on_brain_loaded)
+        self.bridge.did.connect(self._on_did)
         self.bridge.hotkey_press.connect(self.on_press)
         self.bridge.ask_bot.connect(self.on_ask_bot)
         self.bridge.ask_webhook.connect(self.on_ask_webhook)
@@ -3431,9 +3762,14 @@ class MainWindow(QMainWindow):
         self.bridge.to_clipboard.connect(lambda t: QApplication.clipboard().setText(t))
         self.bridge.polishing.connect(lambda: self.set_status("transcribing", tr("Polishing...")))
         self.bridge.quiet_started.connect(lambda: self.set_status("ready", tr("Ready")))
+        self.bridge.do_key_press.connect(self.on_do_key_press)
+        self.bridge.stop_task.connect(lambda: self._stop_work(self._at_work(asking=True)))
+        self.bridge.do_key_release.connect(self.on_do_key_release)
+        self.bridge.live_key.connect(lambda: self.live.key())
         self.bridge.mode_changed.connect(self.on_mode_changed)
         self.bridge.error.connect(self.on_error)
         self.bridge.live_text.connect(self._on_live_text)
+        self.bridge.edit_take.connect(self._on_edit_take)
         self.bridge.notify.connect(self.on_notify)
         self.bridge.capslock_done.connect(self._on_capslock_done)
         self.bridge.cancel.connect(self.cancel_recording)
@@ -3454,10 +3790,13 @@ class MainWindow(QMainWindow):
         self._phone_dlg = None
         self._settings_dlg = None      # the settings while they are open (open_settings)
         self._link_dlg = None          # "Use a workstation" while it is open (open_link)
+        self._spot_chooser = None      # "Put Spot on the circle" while it waits (_on_trail_paired)
         # Using a workstation (device_link.py): its network client lives as long as Dictate.
         self.link = device_link.Link(self.cfg)
         self.bridge.link_done.connect(self._on_link_started)
         QApplication.instance().aboutToQuit.connect(self.link.stop)
+        QApplication.instance().aboutToQuit.connect(self._keep_spot)
+        self.bridge.spot_words.connect(self._on_spot_words)
         self.last_text = ""
         self.last_raw = ""             # the last dictation as spoken: the circle of the last dictation uses it
         self._redo_text = None         # let go in that circle: the words that go again
@@ -3497,6 +3836,23 @@ class MainWindow(QMainWindow):
         self._live_still_since = 0.0
         self._live_left_at = None      # the pointer went out of the card, when
         self._card_pick = None         # the place the release takes while the card shows
+        # Spot (Brepper Trail, spot_window.py): the window, made at the first Spot.
+        self._spot = None
+        self._spot_take = False        # this take's words go to the Spot window (Spot picked by a click)
+        self._spot_shown = ""          # the Trail of Spot's arc that window shows while the hotkey is held
+        self._spot_target = None       # the Spot window had the keyboard at the press: words at its cursor
+        self._trail_pairing = None     # spot_window.Pairing while signing in from the Spot window
+        self._trail_list = None        # spot_window.TrailList: the Trails for Spot's arc, fetched anew
+        # Spots on the page in front (page_watch.py): the watch, the sign at the browser, the window.
+        self._page_watch = None
+        self._page_sign = None
+        self._page_win = None
+        self._page_data = {}
+        self._page_auto = False        # the window opened by itself, so it goes and comes with its page
+        self._page_closed = set()      # pages whose window was closed by hand: their sign instead, until a restart
+        self._edit_take = False        # the card was clicked: the words open in pie.EditCard at the release
+        self._edit_card = None
+        self._editing = None           # what the edited words need to go on (_on_edit_take)
         # The window context read when the hotkey went down (wm.WMInfo), before
         # the circle or anything else can move the focus. Filled by a thread.
         self.context = wm.WMInfo()
@@ -3547,11 +3903,19 @@ class MainWindow(QMainWindow):
         self.paused = False            # two taps on the hotkey: it does nothing until two more
         self._tap_end = 0.0            # when the last tap on the hotkey ended (0: none to pair with)
         self._double_held = False      # the hotkey is down as the second of two taps
+        self._woken = False            # "Do it" was told to get ready in this recording
+        self._do_key_down = False      # the key of "Do it" is down for a task (not to stop one)
+        self._do_key_waits = False     # ... and nothing is recorded yet
+        self._stopped_it = False       # the hotkey's press stopped a task: a tap then is no first of two
+        self._tap_stops = False        # a task was at work when the key went down: a tap alone stops it, a shortcut or a dictation does not
+        self._status, self._typers, self._commanding = ("ready", 0.0), [], False       # (_dictating)
+        pc_place.speaking = self._dictating
         self._pause_sign = None        # pie.PillOverlay: the short sign of a pause beside the pointer
         self._pause_serial = 0
         self.listener = None
         self._target_keys = set()
         self._last_other = None
+        self._typed_at = 0.0           # when a key of the keyboard last went down that is none of ours
 
         self.press_time = 0.0
 
@@ -3564,10 +3928,8 @@ class MainWindow(QMainWindow):
 
         header = QHBoxLayout()
         header.setSpacing(sp["s"])
-        dot = QLabel()
-        dot.setFixedSize(10, 10)
-        dot.setStyleSheet(f"background: {theme.SIGNAL}; border-radius: 5px;")   # the brand's dot, as on the site
-        header.addWidget(dot)
+        self.face = face.Face(38)                 # listens, thinks and speaks along (set_status)
+        header.addWidget(self.face)
         header.addSpacing(2)
         title = QLabel("Brepper Dictate")
         title.setStyleSheet(theme.heading_css(theme.TYPE["title"], 700))
@@ -3591,6 +3953,7 @@ class MainWindow(QMainWindow):
         # Hidden, it takes no room (no empty row, no gap).
         v.addWidget(self.update_btn, 0, Qt.AlignmentFlag.AlignRight)
         self._build_star_box(v)
+        self._build_setup_box(v)
 
         # A long info line wraps instead of widening the window (StatusLabel
         # for the status above it).
@@ -3670,6 +4033,13 @@ class MainWindow(QMainWindow):
             self.a_pause = QAction(tr("Pause (tap the hotkey twice)"), self)
             self.a_pause.setCheckable(True)
             self.a_pause.toggled.connect(self.set_paused)
+            self.a_recall = QAction(tr("Recall reads along"), self)
+            self.a_recall.setCheckable(True)
+            self.a_recall.toggled.connect(lambda on: self._on_assist_switched({"recall_paused": not on}))
+            self._refresh_recall_pause()
+            self.a_live = QAction(tr("Live session"), self)
+            self.a_live.setCheckable(True)
+            self.a_live.triggered.connect(lambda _on: self.live.toggle())
             self.a_quit = a_quit = QAction(tr("Quit"), self)
             a_quit.triggered.connect(QApplication.quit)
             self.a_paste_last = QAction(tr("Paste last dictation"), self)
@@ -3682,17 +4052,22 @@ class MainWindow(QMainWindow):
             self.a_talks.triggered.connect(lambda: self.open_history("conversations"))
             self.a_phone = QAction(tr("Connect devices"), self)
             self.a_phone.triggered.connect(lambda: self.open_phone())
+            self.a_welcome = QAction(tr("Setup…"), self)
+            self.a_welcome.triggered.connect(lambda: self.open_setup())
             self.a_setup = QAction(tr("Set up agent and circle…"), self)
             self.a_setup.triggered.connect(lambda: self.open_settings(guided=True, extras=True))
             menu.addAction(a_show)
             menu.addAction(self.a_polish)
             menu.addAction(self.a_pause)
+            menu.addAction(self.a_recall)
+            menu.addAction(self.a_live)
             menu.addSeparator()
             menu.addAction(self.a_paste_last)
             menu.addAction(self.a_copy_last)
             menu.addAction(self.a_history)
             menu.addAction(self.a_talks)
             menu.addAction(self.a_phone)
+            menu.addAction(self.a_welcome)
             menu.addAction(self.a_setup)
             menu.addSeparator()
             menu.addAction(self.a_update)
@@ -3714,6 +4089,15 @@ class MainWindow(QMainWindow):
         # process skips this; the next start repairs it).
         QApplication.instance().aboutToQuit.connect(self._release_capslock)
         QApplication.instance().aboutToQuit.connect(self.phone.stop)
+        QApplication.instance().aboutToQuit.connect(self.assist.stop)
+        QApplication.instance().aboutToQuit.connect(self.speech_load.stop)
+        QApplication.instance().aboutToQuit.connect(self.brain_load.stop)
+        self.assist.apply()                 # Recall and "Do it", when switched on
+        self.live = live_ui.Live(self)      # the live session; the microphone stays closed until it is started
+        self.live.changed.connect(self._refresh_live)
+        QApplication.instance().aboutToQuit.connect(self.live.quit)
+        self.live.apply()
+        self._refresh_live()
         self._preload_local_if_needed()
         self._start_polish_if_needed()
 
@@ -3728,12 +4112,17 @@ class MainWindow(QMainWindow):
         self._update_timer.timeout.connect(self._maybe_check_for_update)
         self._update_timer.start()
         QTimer.singleShot(60 * 1000, self._maybe_check_for_update)
+        QTimer.singleShot(3000, self._start_page_watch)
+        if self.cfg.get("trail_token"):
+            self._trails().refresh()
 
         if self.cfg.get("phone_access"):
             self._start_phone_access()
         if (self.cfg.get("link") or {}).get("kind") == device_link.KIND_NET:
             threading.Thread(target=self._link_worker, name="link-start", daemon=True).start()
 
+        self.speech_load.changed.connect(self._refresh_setup)
+        self._refresh_setup()
         if not core.provider_key(self.cfg):
             QTimer.singleShot(250, self.first_run)
 
@@ -3867,30 +4256,195 @@ class MainWindow(QMainWindow):
         local_stt.preload(int(self.cfg.get("local_stt_num_threads", local_stt.DEFAULT_THREADS)))
 
     def first_run(self):
-        """Nothing can recognise speech yet: three short steps (welcome.py);
-        "Set it up myself" opens the whole set-up as before."""
+        """Nothing can recognise speech yet: the set-up from its beginning.
+        Where the download had begun, that was agreed to: it goes on."""
+        begun = False
+        with contextlib.suppress(ImportError):
+            import local_stt
+            begun = core.PROVIDERS.get(self.cfg.get("provider"), {}).get("is_local") and local_stt.begun(self.cfg.get("model") or "")
+        if begun:
+            self.speech_load.start()
+        self.open_setup("try" if begun else "hello")
+
+    def open_setup(self, page="all"):
+        """The set-up (welcome.py) at one of its pages; the settings where the person wants those instead."""
         import welcome
-        dlg = welcome.WelcomeDialog(self.cfg, self._welcome_link, self._welcome_save, self)
-        if theme.run_modal(dlg) == QDialog.DialogCode.Accepted:
-            if dlg.choice == welcome.USE_ADVANCED:
-                self.open_settings(guided=True)
-            elif dlg.more:
-                self.open_settings(guided=True, extras=True)
+        if self._setup_dlg is not None:
+            self._setup_dlg.go(page)
+        if self._front_dialog():
+            return
+        if page == "all" and not core.provider_key(self.cfg) and not self.speech_load.busy():
+            page = "hello"
+        dlg = self._setup_dlg = welcome.WelcomeDialog(
+            self.cfg, self._welcome_link, self._welcome_save, self, self.speech_load, self.brain_load,
+            lambda: bool(self.assist.status().get("connected")), page)
+        try:
+            theme.run_modal(dlg)
+        finally:
+            self._setup_dlg = None
+            self._refresh_setup()
+        if dlg.choice == welcome.USE_ADVANCED:
+            self.open_settings(guided=True)
+        elif dlg.choice == welcome.USE_MODEL_SETTINGS:
+            self.open_settings(tab=SettingsDialog.TAB_ASSIST)
+
+    def _trying(self):
+        """The set-up, while it wants to hear what is said (it is in front, on a page to try something), or None."""
+        dlg = self._setup_dlg
+        return dlg if dlg is not None and dlg.takes_words() else None
+
+    def _build_setup_box(self, v):
+        """A line below the header while Brepper cannot listen yet: why, and the way on."""
+        self.setup_box = QFrame()
+        self.setup_box.setObjectName("setupBox")
+        self.setup_box.setStyleSheet(theme.card_css("QFrame#setupBox", theme.WARN_SOFT))
+        row = QHBoxLayout(self.setup_box)
+        row.setContentsMargins(theme.SPACE["l"], theme.SPACE["m"], theme.SPACE["l"], theme.SPACE["m"])
+        self.setup_label = WrapLabel()
+        self.setup_btn = QPushButton(tr("Setup…"))
+        self.setup_btn.clicked.connect(lambda: self.open_setup("try" if self.speech_load.busy() else "all"))
+        row.addWidget(self.setup_label, 1)
+        row.addWidget(self.setup_btn)
+        self.setup_box.setVisible(False)
+        v.addWidget(self.setup_box)
+
+    def _loading_text(self) -> str:
+        load = self.speech_load
+        return load.text if load.state in (loads.WAITING, loads.FAILED) else \
+            tr("Brepper is still loading its speech recognition: {percent} %.", percent=int((load.share or 0) * 100)) if load.busy() else \
+            tr("Brepper cannot listen yet: the speech recognition is missing.")
+
+    def _refresh_setup(self):
+        """GUI thread. Nothing is seen of this once speech can be recognised."""
+        local = core.PROVIDERS.get(self.cfg.get("provider"), {}).get("is_local")
+        missing = bool(local and not core.provider_key(self.cfg))
+        self.setup_box.setVisible(missing)
+        self.info_label.setVisible(not missing)
+        if missing:
+            self.setup_btn.setText(tr("Show") if self.speech_load.busy() else tr("Setup…"))
+            self.setup_label.setText(self._loading_text())
+            if self._status[0] == "ready":
+                self.set_status("ready", tr("Still loading: {percent} %", percent=int((self.speech_load.share or 0) * 100))
+                                if self.speech_load.busy() else tr("Not set up yet"))
+
+    def _fetch_speech(self, say, share, stop):
+        """Worker thread (loads.py)."""
+        import local_stt
+        local_stt.download_model(say, share, self.cfg.get("model") or "", stop)
+
+    def _on_speech_loaded(self, ok):
+        self._refresh_setup()
+        if not ok:
+            return
+        self._select_local_model()
+        self.update_info()
+        self._preload_local_if_needed()
+        self.set_status("ready", tr("Ready"))
+        if self._setup_dlg is None:
+            import welcome
+            key = welcome.talk_key(self.cfg)
+            core.notify(tr("Brepper is ready. Tap {key} and speak.", key=key) if self.cfg.get("mode") == "toggle" else
+                        tr("Brepper is ready. Hold {key} and speak.", key=key), timeout_ms=8000)
+
+    def _fetch_brain(self, say, share, stop):
+        """The language model this computer can run itself, fetched and tried once: first on the card's own way, then on the
+        general one. Worker thread (loads.py)."""
+        import this_pc
+        import welcome
+        model, device = this_pc.text_model()
+        for where in dict.fromkeys((device, "vulkan") if model else ()):
+            values = welcome.brain_values(model, where)
+            cfg = {**self.cfg, **values}
+            polish.download_all(cfg, say, share, stop)
+            say(tr("Trying it out …"))
+            m = local_model._own_polish(cfg)
+            try:
+                if m is not None and m.chat([{"role": "user", "content": "Answer with the word: ready"}], max_tokens=8, timeout=(5, 60)).strip():
+                    self._brain_values = values
+                    return
+            except Exception as e:  # noqa: BLE001 — then the other way
+                core.log.warning("set-up: the language model does not answer (%s): %s", where, e)
+        polish.stop_server()
+        raise fetch.Trouble("broken", tr("The language model does not start on this computer. A service on the internet can do it instead."))
+
+    def _on_brain_loaded(self, ok):
+        if not ok:
+            return
+        if self._settings_dlg is not None:          # its Save would write the old choice over the new one
+            QTimer.singleShot(2000, lambda: self._on_brain_loaded(True))
+            return
+        values = dict(self._brain_values)
+        if self.cfg.get("assist_where") == "cloud":
+            values.pop("assist_where", None)        # chosen meanwhile: it stays
+        self._welcome_save(values)
+        core.notify(tr("The language model is there. “Do it” now understands what you say in your own words."), timeout_ms=8000)
+
+    def _on_did(self, ok, text):
+        dlg = self._setup_dlg
+        if dlg is not None and dlg.page() == "do":  # (the program it opened is in front now)
+            text = " ".join(text.split())
+            dlg.did(ok, text if len(text) <= 120 else "")
+
+    def _hint(self, kind) -> bool:
+        """May a newcomer be told this once more? Counts it."""
+        left = self.cfg.get("first_days")
+        if not isinstance(left, dict) or not left.get(kind):
+            return False
+        self.cfg["first_days"] = {**left, kind: left[kind] - 1}
+        core.save_config(self.cfg)
+        return True
+
+    def _too_short(self):
+        """The key was let go before a word fits: the set-up says so, and in the first days a sign at the pointer."""
+        dlg = self._trying()
+        if dlg is not None:
+            dlg.trouble(tr("That was too short. Hold the key as long as you speak."))
+        elif self._hint("hold"):
+            self.assist.say(tr("Hold it a little longer"), False)
+
+    def _nothing_heard(self, secs, peak) -> str:
+        """Why no word came, for a person; worker thread."""
+        import this_pc
+        if secs < TOO_SHORT_S:
+            return tr("That was too short. Hold the key as long as you speak.")
+        if peak < SILENT_PEAK:
+            return this_pc.microphone_trouble(this_pc.microphone()) or tr("I heard nothing. Speak a little louder, or closer to the microphone.")
+        return tr("I heard you, but understood no words. Say it once more.")
 
     def _welcome_link(self, code: str) -> bool:
-        """Step 1 of the welcome with a code: "Use a workstation" connects it."""
-        self.open_link(code)
+        """The set-up with a code: "Use a workstation" connects it, in front of the set-up."""
+        dlg, self._setup_dlg = self._setup_dlg, None
+        try:
+            self.open_link(code)
+        finally:
+            self._setup_dlg = dlg
         return bool(self.cfg.get("link"))
 
     def _welcome_save(self, values: dict):
-        """A step of the welcome is done: keep its settings and use them now."""
+        """A step of the set-up is done: keep its settings and use them now."""
         self.cfg.update(values)
         core.save_config(self.cfg)
+        self._select_local_model()
         self.restart_listener()
         self.update_info()
         self._preload_local_if_needed()
+        if any(k.startswith(("pc_", "polish_", "assist_", "cloud_")) for k in values):
+            if hasattr(self, "a_polish"):
+                self.a_polish.blockSignals(True)
+                self.a_polish.setChecked(bool(self.cfg.get("polish_enabled")))
+                self.a_polish.blockSignals(False)
+            if "polish_enabled" in values:
+                self._start_polish_if_needed()
+            self.assist.apply()
+            self.live.apply()
+            self._refresh_live()
+        self._refresh_setup()
 
     def update_info(self):
+        if self.cfg.get("first_days") and not self.cfg.get("link"):     # set up as a newcomer: what to do, not what is set
+            import welcome
+            self.info_label.setText(" ".join([welcome.how_to_dictate(self.cfg), *([welcome.how_to_do(self.cfg)] if self.cfg.get("pc_enabled") else [])]))
+            return
         mode_name = tr("Push-to-talk") if self.cfg["mode"] == "ptt" else tr("Toggle")
         thr = float(self.cfg.get("threshold", 0.0))
         thr_str = tr("     Min hold: {thr}s", thr=f"{thr:.1f}") if thr > 0 else ""
@@ -3917,6 +4471,7 @@ class MainWindow(QMainWindow):
             self._history_win.close()
             self._history_win = None      # built again, in the new language, when next opened
         self.last_label.setText(tr("Last transcription:"))
+        self._refresh_setup()
         self.output_label.setText(tr("Insert text by:"))
         self.paste_radio.setText(tr("Paste"))
         self.type_radio.setText(tr("Type keys"))
@@ -3932,6 +4487,7 @@ class MainWindow(QMainWindow):
             self.a_talks.setText(tr("Conversations with the bot"))
             self.a_phone.setText(tr("Connect devices"))
             self.a_setup.setText(tr("Set up agent and circle…"))
+            self.a_welcome.setText(tr("Setup…"))
             self.a_quit.setText(tr("Quit"))
         if self.paused:
             self.set_status("paused", tr("Paused. Tap the hotkey twice to go on."))
@@ -3992,8 +4548,10 @@ class MainWindow(QMainWindow):
         """The settings and "Use a workstation" block only the main window
         (theme.run_modal), so the tray menu or the circle could open one while
         the other is open, and its Save would undo the other's changes. One at
-        a time: the open one comes to the front instead (True)."""
-        for dlg in (self._settings_dlg, self._link_dlg):
+        a time: the open one comes to the front instead (True). So does "Put
+        Spot on the circle" while it waits: the settings' Save would drop the
+        place chosen there."""
+        for dlg in (self._settings_dlg, self._link_dlg, self._spot_chooser, self._setup_dlg):
             if dlg is not None:
                 dlg.showNormal()
                 dlg.raise_()
@@ -4066,6 +4624,8 @@ class MainWindow(QMainWindow):
             dlg.tabs.setCurrentIndex(tab)
         dlg.polish_source_ready.connect(self._on_polish_source_ready)
         dlg.bot_ready.connect(self._on_bot_ready)
+        dlg.trail_ready.connect(self._on_trail_ready)
+        dlg.assist_switched.connect(self._on_assist_switched)
         self._settings_dlg = dlg
         try:
             accepted = theme.run_modal(dlg) == QDialog.DialogCode.Accepted
@@ -4073,7 +4633,8 @@ class MainWindow(QMainWindow):
             self._settings_dlg = None
         if accepted:
             old_lang = i18n.language()
-            self.cfg.update(dlg.values())
+            new = dlg.values()
+            self.cfg.update(new)
             core.save_config(self.cfg)
             self._select_local_model()
             if not history.enabled(self.cfg):
@@ -4091,8 +4652,44 @@ class MainWindow(QMainWindow):
                 self.a_polish.setChecked(bool(self.cfg.get("polish_enabled")))
                 self.a_polish.blockSignals(False)
             self._start_polish_if_needed()
+            self._start_page_watch()
+            self.assist.apply()
+            self.live.apply()
+            self._refresh_live()
+            self._refresh_recall_pause()
+            self._refresh_setup()
             if dlg.want_link:
                 QTimer.singleShot(0, lambda: self.open_link(dlg.link_code))
+            elif dlg.want_setup:
+                QTimer.singleShot(0, self.open_setup)
+
+    def _on_assist_switched(self, values):
+        """Recall or "Do it" switched, or Recall paused (settings,
+        tray): kept and done at once."""
+        self.cfg.update(values)
+        core.save_config(self.cfg)
+        core.log.info("recall/pc: %s", ", ".join(f"{k} {v}" for k, v in values.items()))
+        self.assist.apply()
+        self.live.apply()
+        self._refresh_live()
+        self._refresh_recall_pause()
+
+    def _refresh_live(self):
+        """The tray's "Live session": there while it is switched on in the settings, ticked while it runs."""
+        a = getattr(self, "a_live", None)
+        if a is not None:
+            a.setVisible(bool(self.cfg.get("live_enabled")))
+            a.setChecked(self.live.on and not self.live.session.always)
+
+    def _refresh_recall_pause(self):
+        """The tray's "Recall reads along": there while Recall is on."""
+        a = getattr(self, "a_recall", None)
+        if a is None:
+            return
+        a.setVisible(bool(self.cfg.get("recall_enabled")))
+        a.blockSignals(True)
+        a.setChecked(not self.cfg.get("recall_paused"))
+        a.blockSignals(False)
 
     def _on_bot_ready(self, values):
         """A bot passed the connection test in the settings: keep it now."""
@@ -4118,10 +4715,26 @@ class MainWindow(QMainWindow):
         self._target_keys = set(keys)
         paste_keys = core.KEY_MAP.get(self.cfg.get("paste_last_key") or "", set())
         copy_keys = core.KEY_MAP.get(self.cfg.get("copy_last_key") or "", set())
+        # The key of "Do it" (do_key): what is said with it held goes there.
+        # Asked at each press whether it is on: the settings switch it at once.
+        do_keys = set(core.KEY_MAP.get(self.cfg.get("do_key") or "", set()))
+        if not do_keys < self._target_keys:         # one Ctrl key of the two is "Do it" while that is on, the other one dictates
+            do_keys -= self._target_keys
+
+        live_keys = set(core.KEY_MAP.get(self.cfg.get("live_key") or "", set())) - self._target_keys - do_keys
 
         # injected: a key sent by a program, above all our own Ctrl+V when pasting.
         def on_press(k, injected=False):
             if injected:
+                return
+            pc_place.touched(k, k in do_keys or k in self._target_keys)      # the person, not a program: "Do it" waits for their pauses
+            if k == ESC and self.cfg.get("pc_enabled") and not self.recorder.recording and pc_place.esc_alone():
+                self.bridge.stop_task.emit()
+            if k in live_keys and self.cfg.get("live_enabled"):
+                self.bridge.live_key.emit()
+                return
+            if k in do_keys and self.cfg.get("pc_enabled"):
+                self.bridge.do_key_press.emit()
                 return
             try:
                 what = route_key(k, self._target_keys, self.recorder.recording, self.tracker.active,
@@ -4146,12 +4759,17 @@ class MainWindow(QMainWindow):
                     self.bridge.copy_last.emit()
                 else:
                     self._last_other = k
+                    if not is_mouse(k):
+                        self._typed_at = time.monotonic()
                     self.bridge.other_press.emit()
             except Exception:
                 pass
 
         def on_release(k, injected=False):
             if injected:
+                return
+            if k in do_keys and (self.cfg.get("pc_enabled") or self._do_key_down):
+                self.bridge.do_key_release.emit()
                 return
             try:
                 if k in self._target_keys:
@@ -4183,9 +4801,20 @@ class MainWindow(QMainWindow):
     def on_press(self):
         if self.key_held:
             return
+        at_work = self._at_work()
+        if at_work and self._own_key(at_work):
+            return                   # one of the keys "Do it" presses
+        self._tap_stops = bool(at_work) and self._goes_on() and self.cfg["mode"] == "ptt"
+        if at_work and self._goes_on():      # (a lesson waits for them, and for what they say to it)
+            at_work = []             # it goes on behind a Ctrl+C or a dictation into another window; a tap alone stops it (on_release)
+        self._stop_work(at_work)     # a tap only stops it; held on, what is said comes next
+        at_work = at_work or self.assist.quiet()     # so it is with what is being read aloud
+        if at_work and self.cfg["mode"] != "ptt":
+            return                   # there a press alone would begin a recording
         now = time.monotonic()
         second_tap = bool(self._tap_end) and now - self._tap_end <= DOUBLE_TAP_S
         self._tap_end = 0.0
+        self._stopped_it = bool(at_work)
         self.key_held = True
         self.combo = False
         self.press_time = now
@@ -4203,6 +4832,7 @@ class MainWindow(QMainWindow):
             self._clicks = 0
             return       # the key counts only toward the two taps that end the pause
         if self.cfg["mode"] == "ptt" or not self.recording_active:
+            self._open_ear()
             self.sources, self._clicks = [], 0
             self._last_click = 0.0
             self._press_wid = self._active_wid()
@@ -4212,12 +4842,16 @@ class MainWindow(QMainWindow):
             # Pressed in an answer window: a follow-up there, and Brepper's own
             # window is no picture worth sending along.
             self._answer_target = self._focused_answer()
+            # Pressed in the Spot window: the words go in at its cursor.
+            self._spot_take = False
+            self._spot_target = next((w for w in (self._spot, self._page_win)
+                                      if w is not None and w.wants_dictation()), None)
             self._grab_window()
             self._capture_context()
         if self.cfg["mode"] == "ptt":
             if self.start_recording():
                 self.recording_active = True
-                self._pie_start()
+                self._take_start()
         else:
             # Toggle: the circle shows from the first press until the second,
             # which takes the place the pointer moved to.
@@ -4226,7 +4860,283 @@ class MainWindow(QMainWindow):
                 self.recording_active = False
             elif self.start_recording():
                 self.recording_active = True
-                self._pie_start()
+                self._take_start()
+
+    def _take_start(self):
+        """The take began: the circle around the pointer. With the Spot
+        window in front the words go in at its cursor; no circle then."""
+        if self._spot_target is not None:
+            self._spot_target.dictation_start()
+            return
+        self._pie_start()
+
+    # ------------------------------------------------------------------ Spot (Brepper Trail)
+    def _spot_window(self):
+        if self._spot is None:
+            import spot_window
+            self._spot = spot_window.SpotWindow(self.cfg, save_cfg=lambda: core.save_config(self.cfg))
+            self._spot.sign_in_requested.connect(self._spot_sign_in)
+            self._spot.posted.connect(self._on_spot_posted)
+        return self._spot
+
+    def _spot_page(self):
+        """The address and title of the window the hotkey was pressed in
+        (read at the press, wm.py; its lookup may still run for a moment)."""
+        t = self._context_thread
+        if t is not None and t.is_alive():
+            t.join(0.3)
+        info = self.context or wm.WMInfo()
+        return info.url, info.window_title
+
+    def _open_spot_live(self):
+        """Spot picked while the hotkey is held: its window now, without the
+        keyboard (the browser keeps it, so its address can still be read),
+        the words as they are heard."""
+        self._spot_take = True
+        self._spot_shown = ""
+        url, title = self._spot_page()
+        spot = self._spot_window()
+        spot.begin(url, title, at=QCursor.pos(), live=True)
+        spot.started = self.press_time
+        if self._live_text:
+            spot.set_live(self._live_text)
+        core.log.info("Spot window opened during the take (%s)", "address known" if url else "no address yet")
+
+    def _spot_follow_lock(self):
+        """A place picked by a click (or an arrow key) while folded: Spot
+        opens its window at once, on the Trail of the piece clicked; another
+        place closes the one this take opened."""
+        mode = self._chosen(*(self._pie_lock or (None, [], None)))
+        if pie.is_spot(mode):
+            if not self._spot_take:
+                self._open_spot_live()
+            self._spot_aim(mode, picked=True)
+        elif self._spot_take:
+            self._spot_take = False
+            if self._spot is not None:
+                self._spot.cancel_take()
+
+    def _spot_follow(self):
+        """The Spot window open for this take shows the Trail a release now
+        would post into: the piece of Spot's arc the pointer is on (in the
+        circle opened again from the pill), or the one clicked before."""
+        if self._spot_take and self._spot is not None:
+            mode = self._chosen(*self._release_place(QCursor.pos()))
+            if pie.is_spot(mode):
+                self._spot_aim(mode)
+
+    def _spot_aim(self, mode, picked=False):
+        """The Spot window on the Trail of the piece of Spot's arc in mode:
+        picked (a click, an arrow key, the release) it is the one used last
+        from now on, else only shown. No piece, or "More …": once another
+        was shown, the window's own Trail (the one used last) is back."""
+        slug = pie.trail_of(mode)
+        if slug and slug != pie.MORE_TRAILS:
+            (self._spot.choose_trail if picked else self._spot.show_trail)(slug)
+            self._spot_shown = slug
+        elif self._spot_shown:
+            self._spot.show_trail(self._spot.usual_trail())
+            self._spot_shown = ""
+
+    def _spot_words(self, raw, secs, ctx):
+        """Let go on Spot: the page's address (copied from the address bar
+        while the browser is still in front, as for an agent), and the words
+        to the Spot window, with the draft Brepper Online kept of this take
+        (none for the last dictation again). Worker thread: the take's own."""
+        self._copy_address(force=True)
+        self._spot_address()
+        info = self.context or wm.WMInfo()
+        draft = core.trail_draft()
+        self.bridge.spot_words.emit(raw, float(secs), info.url, info.window_title, draft.get("id") or "",
+                                    draft.get("text") or "")
+        self._remember(raw, raw, secs, ctx, "Spot")
+
+    def _spot_address(self):
+        """Windows, signed out of Trail: the page's address was not read at
+        the press (_capture_context). Read it now that Spot is picked, while
+        the window the hotkey was pressed in is still in front; the Spot
+        window takes it with the words (SpotWindow.finish). Worker thread."""
+        import trail_client
+        t = self._context_thread
+        if t is not None and t.is_alive():
+            t.join(1.0)
+        info = self.context
+        if not core.IS_WINDOWS or info is None or info.url or trail_client.signed_in(self.cfg):
+            return
+        try:
+            now = wm.get_backend().get_info(deep=True)
+        except Exception:
+            core.log.exception("reading the page's address for Spot")
+            return
+        # Another window in front by now (the pointer went on through other windows): not that page.
+        if now.url and now.window_title == info.window_title and self.context is info:
+            self.context = replace(info, url=now.url, url_source=now.url_source)
+
+    def _on_spot_words(self, raw, secs, url, title, draft_id, draft_text):
+        self._spot_take = False
+        spot = self._spot_window()
+        if not spot.live and not spot.isVisible():
+            spot.begin(url, title, at=QCursor.pos(), live=True)
+        spot.finish(raw, secs, url, title, draft_id, draft_text)
+        self.last_text = raw
+        self.set_status("ready", tr("Ready"))
+
+    def _keep_spot(self):
+        """Quitting: a Spot not posted yet is kept for the next one."""
+        if self._spot is not None:
+            self._spot.save_draft()
+
+    def _spot_sign_in(self):
+        """ "Sign in" in the Spot window: pairing in the browser; its text stays."""
+        import spot_window
+        import trail_client
+        if self._trail_pairing is None:
+            self._trail_pairing = spot_window.Pairing(self)
+            self._trail_pairing.done.connect(self._on_trail_paired)
+            self._trail_pairing.failed.connect(lambda msg: self._spot is not None and self._spot.sign_in_failed(msg))
+        self._trail_pairing.start(trail_client.base_url(self.cfg))
+
+    def _on_trail_paired(self, got):
+        """Signed in from the Spot window: kept at once, and where Spot goes on
+        the circle asked when that is due (Settings > Trail offers it again).
+        With the settings open they take it: they show the sign-in, and their
+        Save would undo a circle changed behind them."""
+        if self._settings_dlg is not None:
+            self._settings_dlg.trail_paired(got)
+            return
+        values = {"trail_token": got.get("device_token") or "",
+                  "trail_handle": (got.get("me") or {}).get("handle") or ""}
+        due = spot_offer_due(dict(self.cfg, **values), pie.has_spot(self.cfg))
+        if due:
+            values["trail_spot_offered"] = True
+        self._on_trail_ready(values)
+        if not due:
+            return
+        parent = self._spot if self._spot is not None and self._spot.isVisible() else self
+        dlg = SpotPlaceDialog(pie.circle_places(self.cfg, pie.slot_ids(self.cfg)), True, parent)
+        dlg.accepted.connect(lambda: self._put_spot(dlg.place()))
+        dlg.finished.connect(self._spot_chooser_gone)
+        self._spot_chooser = dlg
+        dlg.open()
+
+    def _spot_chooser_gone(self, _result):
+        self._spot_chooser = None
+
+    def _put_spot(self, place):
+        """Spot onto a place of the circle, saved as the circle editor saves a
+        drop there: every place written out, the one place changed. With the
+        settings open, into their editor instead: their Save writes the circle."""
+        if self._settings_dlg is not None:
+            self._settings_dlg.put_spot(place)
+            return
+        self.cfg["pie_slots"] = pie.drop(pie.slot_ids(self.cfg), pie.SPOT_ID, place)
+        core.save_config(self.cfg)
+
+    def _on_trail_ready(self, values):
+        """Signed in to Trail, or out (Settings > Trail, the Spot window): kept at once."""
+        self.cfg.update(values)
+        core.save_config(self.cfg)
+        core.log.info("trail: %s", "signed in" if values.get("trail_token") else "signed out")
+        if values.get("trail_token"):
+            self._trails().refresh()
+        else:
+            import trail_client
+            trail_client.forget_trails()        # Spot's arc offers no Trails signed out
+        if self._spot is not None:
+            self._spot.account_changed()
+        self._start_page_watch()
+
+    def _trails(self):
+        """The Trails for Spot's arc, fetched in the background (spot_window.TrailList)."""
+        if self._trail_list is None:
+            import spot_window
+            self._trail_list = spot_window.TrailList(self.cfg, parent=self)
+        return self._trail_list
+
+    # ------------------------------------------------------------------ Spots on the page in front
+    def _start_page_watch(self):
+        """On or off as signed in and set (Settings > Trail); see page_watch.py."""
+        if self._page_watch is None:
+            if not (wm.get_backend().can_watch and self.cfg.get("trail_token")):
+                return
+            import page_watch
+            self._page_watch = page_watch.PageWatch(self.cfg, parent=self)
+            self._page_watch.found.connect(self._on_page_spots)
+            self._page_watch.moved.connect(self._on_page_moved)
+            self._page_watch.gone.connect(self._on_page_gone)
+        self._page_watch.update()
+
+    def _on_page_spots(self, data):
+        self._page_data = data
+        win = self._page_win
+        # A reply begun on another page is not thrown away for this one: its sign instead.
+        replying_elsewhere = (win is not None and win.isVisible() and win.replying()
+                              and win.data.get("key") != data.get("key"))
+        if self.cfg.get("trail_page_open") and data.get("key") not in self._page_closed and not replying_elsewhere:
+            self._open_page_spots(focus=False)
+            return
+        self._page_left()
+        self._show_page_sign(data)
+
+    def _show_page_sign(self, data):
+        import page_watch
+        if self._page_sign is None:
+            self._page_sign = page_watch.PageSign()
+            self._page_sign.opened.connect(self._open_page_spots)
+            self._page_sign.closed.connect(lambda: self._page_watch is not None and self._page_watch.dismiss())
+        self._page_sign.show_for(data)
+
+    def _on_page_moved(self, front):
+        if self._page_sign is not None and self._page_sign.isVisible():
+            self._page_sign.place(front)
+
+    def _on_page_gone(self):
+        if self._page_sign is not None:
+            self._page_sign.hide()
+        self._page_left()
+
+    def _page_left(self):
+        """The window that opened by itself goes with its page, and comes back with it
+        (_on_page_spots); one opened from the sign stays, and so does a reply under way."""
+        win = self._page_win
+        if win is not None and self._page_auto and win.isVisible() and not win.replying():
+            win.hide()
+
+    def _open_page_spots(self, focus=True):
+        """focus: False when it opens by itself (Settings > Trail > Open them right away)."""
+        import page_watch
+        if self._page_sign is not None:
+            self._page_sign.hide()
+        if not self._page_data:
+            return
+        if self._page_win is None:
+            self._page_win = page_watch.PageSpotsWindow(self.cfg)
+            self._page_win.new_spot.connect(self._page_new_spot)
+            self._page_win.replied.connect(lambda key: self._page_watch is not None and self._page_watch.forget(key))
+            self._page_win.closed.connect(self._on_page_spots_closed)
+        self._page_auto = not focus
+        self._page_win.show_page(self._page_data, near=self._page_data.get("front"), focus=focus)
+
+    def _on_page_spots_closed(self, key):
+        """Closed by hand: not by itself again for this page until Brepper restarts. While the
+        page is in front, its sign keeps the Spots one click away."""
+        self._page_closed.add(key)
+        if self._page_watch is not None and self._page_watch.shown_key == key == self._page_data.get("key"):
+            self._show_page_sign(self._page_data)
+
+    def _on_spot_posted(self, _url):
+        """A Spot or a reply went out: the list of pages, and the Spots window when it is open."""
+        if self._page_watch is not None:
+            self._page_watch.refresh_index()
+        if self._page_win is not None and self._page_win.isVisible():
+            self._page_win.refresh()
+
+    def _page_new_spot(self, url, title):
+        """"New Spot on this page" in the Spots window: the Spot window, ready to type or speak."""
+        spot = self._spot_window()
+        spot.begin(url, title, at=QCursor.pos(), live=False)
+        spot.activateWindow()
+        spot.text.setFocus()
 
     def _make_client(self, backend, reasoning, model="", allow_once=(), own=False):
         """The client that streams one turn from an agent: the bot service,
@@ -4284,12 +5194,13 @@ class MainWindow(QMainWindow):
             raise RuntimeError(tr("empty answer"))
         return text
 
-    def _copy_address(self):
+    def _copy_address(self, force=False):
         """A browser on X11 whose address the accessibility layer did not give:
         copied out of its address bar for the agent (address_copy.py), while the
-        window the hotkey was pressed in is still in front. Worker thread."""
+        window the hotkey was pressed in is still in front. force: for a Spot,
+        whose page is its address, whatever the bot may see. Worker thread."""
         info = self.context
-        if info is None or not self.cfg.get("bot_send_context", True) or not address_copy.possible(info):
+        if info is None or not (force or self.cfg.get("bot_send_context", True)) or not address_copy.possible(info):
             return
         url = address_copy.copy_url(self._press_wid)
         if url and self.context is info:           # not pressed again meanwhile
@@ -4427,16 +5338,40 @@ class MainWindow(QMainWindow):
         circle (model; "" for the setting's)."""
         self.set_status("ready", tr("Ready"))
         target, self._answer_target = self._answer_target, None
-        if target is not None and not target.gone:
+        assist = backend in assist_ui.BACKENDS
+        if backend == "pc" and any(w.said(question) for w in reversed(self._answers) if not w.gone):
+            return                                # "Yes" or "no" to what "Do it" asked before a step
+        if target is None and backend == "pc":
+            target = self._goes_on_in(question)
+            if target is not None and target.backend == "recall":
+                backend = "recall"
+            elif target is not None:
+                target.front = self._press_wid        # they may be in another window by now
+        if (target is not None and not target.gone
+                and (backend == target.backend if assist or target.backend in assist_ui.BACKENDS else True)):
             self._keep_sources_for(target, picture)
             if target.busy():
                 target.queue(question)            # its answer is still coming: the question goes right after
             else:
                 self._ask(target, question, reasoning or target.reasoning, follow_up=True)
             return
+        if assist:                                 # spoken one after the other: answered ones would pile up
+            for w in [w for w in self._answers if w.backend in assist_ui.BACKENDS and not w.gone and not getattr(w, "parked", "") and w.over()]:
+                w.close()
         # Every question its own window; the earlier ones stay and keep streaming.
         win = self._new_answer_window(backend, reasoning, model)
         win.own_setup = own                        # follow-ups too: the same setup, the same skill
+        if assist:
+            # It opens other pages and programs: the window stays, whatever is in front.
+            win.front = self._press_wid
+            win.quiet = win.can_stop = backend == "pc"
+            self.sources = []
+            info = self.context
+            win.conversation = self._new_conversation(win, question, info)
+            win.show_at(self._free_answer_spot(QCursor.pos(), win), question, info if backend == "pc" else None)
+            core.log.info("asks %s", backend)
+            self._ask(win, question, "", context=info if backend == "pc" else None)
+            return
         self._tie_answer(win, self._press_wid, self._press_title, getattr(self.context, "app_name", ""))
         info = self.context
         win.conversation = self._new_conversation(win, question, info)
@@ -4467,6 +5402,29 @@ class MainWindow(QMainWindow):
                       "yes" if image is not None else "no", len(more))
         self._ask(win, question, win.reasoning, context=context, image=image, more=more, task=task)
 
+    def _goes_on_in(self, words):
+        """The answer window that words for "Do it" belong to though another window had the focus (they look at the page,
+        not at the answer): the last one, when it just asked something, or when they pick one of what Recall just showed
+        there ("öffne die zweite") or go on with the last task ("und jetzt mal drei"). None: a task of its own."""
+        import mail_draft
+        if mail_draft.about_the_open_one(words):        # "schick sie ab", "kürzer": the window where that email stands
+            draft = mail_draft.lately(words)
+            win = next((w for w in reversed(self._answers) if draft is not None and not w.gone and w.mail is not None and w.mail.draft is draft and not w.busy()), None)
+            if win is not None:
+                return win
+        win = next((w for w in reversed(self._answers) if not w.gone and w.backend in assist_ui.BACKENDS), None)
+        client = getattr(win, "client", None)
+        if client is None or win.busy() or time.monotonic() - getattr(win, "answered_at", -1e9) > GOES_ON_S:
+            return None
+        if win.backend == "recall":
+            import recall_agent
+            state = recall_agent._known(getattr(win, "response_id", ""))
+            return win if state is not None and recall_agent.command_of(words, len(state.shown)) else None
+        if getattr(client, "outcome", "") == "asked":
+            return win
+        import pc_agent
+        return win if pc_agent.goes_on(words) else None
+
     def _new_answer_window(self, backend="bot", reasoning="", model=""):
         win = answer.AnswerWindow()
         # Qt owns the window and deletes it in this thread once it is closed and
@@ -4486,10 +5444,20 @@ class MainWindow(QMainWindow):
         win.approval_answered.connect(lambda asked, choice, w=win: self._answer_bot(w, asked, choice))
         win.terminal_requested.connect(lambda w=win: self._continue_in_terminal(w))
         win.minimize_requested.connect(lambda w=win: self._park(w, "manual"))
-        win.origin, win.parked = None, ""
+        win.place_requested.connect(lambda hit, w=win: self.assist.show_place(w, hit))
+        win.read_requested.connect(self.assist.read_here)
+        win.stop_requested.connect(lambda w=win: self._stop_turn(w))
+        win.setup_requested.connect(self.open_setup)
+        win.said_out.connect(lambda error, w=win: self.assist.speak(w, getattr(w, "client", None), getattr(w, "asked", ""), error))
+        win.said_out.connect(lambda error, w=win: self._on_did(not error, error or w.text()) if w.backend == "pc" else None)
+        win.closed.connect(lambda w=win: self.assist.quiet(w))
+        win.sound_requested.connect(lambda what, w=win: self.assist.sound(w, what))
+        win.face.level = self.assist.loudness
+        win.origin, win.parked, win.front = None, "", None
         win.streaming = False
         # The arc of the circle wins over the setting, for the whole conversation.
-        win.backend = backend if backend in ("bot", "claude", "pi", "webhook") else "bot"
+        win.backend = backend if backend in ("bot", "claude", "pi", "webhook", *assist_ui.BACKENDS) else "bot"
+        win.can_stop = win.backend == "pc"
         # Claude or Pi without a level chosen: the setting, "" for what the program itself is set to.
         win.reasoning = reasoning or {"claude": self.cfg.get("claude_code_effort", ""),
                                       "pi": self.cfg.get("pi_thinking", "")}.get(
@@ -4508,9 +5476,9 @@ class MainWindow(QMainWindow):
             return
         win.answered = False
         try:
-            entry = conversations.make(conv, win._prefix, win._display()[len(win._prefix):], win.messages,
+            entry = conversations.make(conv, win._prefix, win._display()[len(win._prefix):] + win.mail_text() + win.done_steps(), win.messages,
                                        getattr(win, "response_id", ""), getattr(win, "resume", None),
-                                       files=list(getattr(win, "_files", [])))
+                                       files=list(getattr(win, "_files", [])), hits=list(getattr(win, "_hits", [])))
             conversations.save(self.cfg, entry)
         except Exception:
             core.log.exception("could not keep the conversation")
@@ -4572,9 +5540,15 @@ class MainWindow(QMainWindow):
                             + [{"role": "user", "content": question}])
             win.set_pending([])
             win.start_follow_up(question, [(s.get("image"), *source_heading(s)) for s in more])
+        win.set_sign(*cloud_ui.sign_for(self.cfg, getattr(win, "backend", "bot")))
         win.streaming = True
+        win.asked = question
+        win.quiet_key = assist_ui.key_label(self.cfg.get("do_key") or self.cfg.get("hotkey"))
+        win.can_read = getattr(win, "backend", "bot") in assist_ui.BACKENDS and self.assist.can_read()
+        self.assist.quiet()                      # the answer before is over with the next question
 
         def work():
+            aloud = ""
             try:
                 extra = []
                 for s in more:           # the windows clicked while the circle was open
@@ -4591,6 +5565,8 @@ class MainWindow(QMainWindow):
                 elif extra:
                     win.messages[-1] = bot.follow_up_message(question, extra)
                 client = (self._webhook_client(win) if webhook_turn else
+                          self.assist.client(win.backend, getattr(win, "front", None), win)
+                          if getattr(win, "backend", "bot") in assist_ui.BACKENDS else
                           self._make_client(getattr(win, "backend", "bot"), reasoning, getattr(win, "model", ""),
                                             getattr(win, "allow_once", ()), getattr(win, "own_setup", False)))
                 win.client = client      # closing the window ends the turn (_answer_done)
@@ -4606,8 +5582,13 @@ class MainWindow(QMainWindow):
                         win.show_progress(piece.text)
                     elif isinstance(piece, bot.Cards):
                         win.add_cards(piece)
+                        self.assist.speak_card(win, piece)
                     elif isinstance(piece, bot.Approval):
                         win.add_cards([bot.approval_card(piece)])
+                        if getattr(win, "backend", "bot") in assist_ui.BACKENDS:
+                            self.assist.speak_question(win, getattr(piece, "title", "") or "")
+                        else:
+                            self.assist.speak_question(win, f"{tr('Hermes would like to run this')}. {piece.reason or ''}")
                     else:
                         win.append_text(piece)
                 else:
@@ -4616,12 +5597,34 @@ class MainWindow(QMainWindow):
                     win.answered = True          # kept on "released", after the last piece is shown
                     win.finish()
                 win.response_id = client.response_id     # the next follow-up carries on from it
+                win.answered_at = time.monotonic()
+                if getattr(client, "without_extension", False) and not win.gone and self._hint("browser"):
+                    win.offer(tr("On web pages this goes much better with the browser extension."), tr("Set it up now"), "browser")
+                aloud = "" if win.gone or getattr(win, "backend", "bot") not in assist_ui.BACKENDS else "answer"
+            except local_model.Stopped:
+                if not win.gone:
+                    win.append_text(("\n\n" if win.text().strip() else "") + tr("Stopped."))
+                    win.finish()
             except Exception as e:
                 if not win.gone:
-                    win.show_error(str(e) if getattr(win, "backend", "bot") in ("claude", "pi", "webhook")
-                                   else bot.error_message(e, url))
+                    if getattr(win, "backend", "bot") in assist_ui.BACKENDS:
+                        core.log.warning("%s failed: %s at %s", win.backend, type(e).__name__, core.where(e))      # the text may quote the screen
+                        aloud = assist_ui.error_text(e)
+                        import welcome
+                        if isinstance(e, local_model.NoModel) and not welcome.brain(self.cfg):
+                            if self.cfg.get("first_days"):      # (for the others one found by itself may only be down)
+                                aloud = tr("For that Brepper needs a language model, and there is none yet.")
+                            win.offer("", tr("Set it up now"), "brain")
+                        win.show_error(aloud)
+                    else:
+                        win.show_error(str(e) if getattr(win, "backend", "bot") in ("claude", "pi", "webhook")
+                                       else bot.error_message(e, url))
+            if getattr(win, "backend", "bot") == "pc":
+                self.assist.keep_steps(getattr(win, "client", None), question)
             core.log.info("bot answered%s", " (window closed)" if win.gone else "")
             win.released.emit()
+            if aloud:                            # after "released": the last pieces are on their way to the window
+                win.said_out.emit("" if aloud == "answer" else aloud)
 
         self._ask_thread = threading.Thread(target=work, name="ask-bot", daemon=True)
         self._ask_thread.start()
@@ -4633,6 +5636,8 @@ class MainWindow(QMainWindow):
     @staticmethod
     def _resume_of(win, client, bot_url) -> dict:
         """The conversation's session for "Continue in terminal", or None."""
+        if getattr(win, "backend", "bot") in assist_ui.BACKENDS:
+            return None
         if getattr(win, "backend", "bot") in ("claude", "pi"):
             return {"kind": win.backend, "session": client.response_id} if client.response_id else None
         session = getattr(client, "session_id", "")
@@ -4696,8 +5701,17 @@ class MainWindow(QMainWindow):
 
         def send():
             if not client.answer_approval(asked, choice) and not win.gone:
-                win.show_notice(tr("Hermes no longer waited for this answer."))
+                win.show_notice(tr("Brepper no longer waited for this answer.")
+                                if getattr(win, "backend", "") in assist_ui.BACKENDS
+                                else tr("Hermes no longer waited for this answer."))
         threading.Thread(target=send, name="bot-approval", daemon=True).start()
+
+    def _stop_turn(self, win):
+        """"Stop" in the answer window: the running turn ends, the window stays."""
+        client = getattr(win, "client", None)
+        if win.streaming and client is not None and hasattr(client, "cancel"):
+            core.log.info("%s: stopped by the user", win.backend)
+            threading.Thread(target=client.cancel, name="ask-cancel", daemon=True).start()
 
     def _answer_done(self, win, closed=False, streamed=False):
         if closed and win in self._answers:
@@ -5058,6 +6072,8 @@ class MainWindow(QMainWindow):
         p = self._pointer_at(at)
         if self._live_card is not None and self._live_card.holds(p):
             self._last_click = 0.0
+            self._edit_take = True                     # at the release the words open to edit (pie.EditCard)
+            self._live_card.set_content(edit=True)
             return            # on the text card: it took the click, no window below got it
         if self._strip is not None and self._strip.isVisible() and self._strip.geometry().contains(p):
             # On the strip of gathered windows: a click on a tile takes it out.
@@ -5081,6 +6097,7 @@ class MainWindow(QMainWindow):
                 self._pie_lock = None
             self._pie_fold(self._pill.anchor if self._pie_reopened and self._pill is not None else self._pie.centre)
             core.log.info("mode picked on the circle: %s", self._lock_label())
+            self._spot_follow_lock()
             return
         now = at if at is not None else time.monotonic()
         hints = QApplication.styleHints()
@@ -5330,8 +6347,16 @@ class MainWindow(QMainWindow):
         """Read program, window title, pointer and marked text now, in a
         thread: the lookup calls other programs and must not hold up the
         recording or the circle."""
+        import trail_client
         self.context = wm.WMInfo()
-        deep = (bot.configured(self.cfg) or pie.has_webhook(self.cfg)) and self.cfg.get("bot_send_context", True)
+        # Spot: the page's address (Windows: UI Automation, which wakes a
+        # browser's accessibility). Only signed in to Trail: Spot sits on every
+        # new circle, and whoever never posts one should not pay for it at
+        # each press; signed out it is read once Spot is picked (_spot_address).
+        deep = ((bot.configured(self.cfg) or pie.has_webhook(self.cfg)) and self.cfg.get("bot_send_context", True)
+                or pie.has_spot(self.cfg) and trail_client.signed_in(self.cfg)
+                # "Do it" works in that window: what is marked in it, its address.
+                or bool(self.cfg.get("pc_enabled")) and (pie.has_entry(self.cfg, pie.PC_ID) or bool(self.cfg.get("do_key"))))
 
         def work():
             t = time.monotonic()
@@ -5348,6 +6373,7 @@ class MainWindow(QMainWindow):
         if not self.key_held:
             return
         self.combo = True
+        self.recorder.forget()
         # Only abort if this hold started the recording (PTT). In toggle mode
         # a combo while pressing the hotkey shouldn't kill an ongoing session
         # that was started by a previous tap.
@@ -5401,7 +6427,9 @@ class MainWindow(QMainWindow):
 
     def cancel_recording(self):
         """Esc: drop the running recording, in either mode. Nothing is
-        transcribed, typed or kept in the history."""
+        transcribed, typed or kept in the history. What is being read
+        aloud ends too."""
+        self.assist.quiet()
         if not self.recording_active and not self.recorder.recording:
             return
         self._pie_stop()
@@ -5411,11 +6439,17 @@ class MainWindow(QMainWindow):
         core.log.info("cancelled by Esc after %.1fs", time.monotonic() - self.press_time)
 
     def on_release(self):
+        if self._do_key_down:
+            return                   # pressed while the key of "Do it" was down: that key's release decides
         self.key_held = False
         now = time.monotonic()
         double, self._double_held = self._double_held, False
         tap = not double and now - self.press_time <= TAP_S and not self.combo and not self._clicks
-        self._tap_end = now if tap else 0.0      # it may be the first of two taps
+        if tap and self._tap_stops:
+            self._stop_work(self._at_work())
+            self._stopped_it = True
+        # It may be the first of two taps; the one that stopped "Do it" is not.
+        self._tap_end = now if tap and not self._stopped_it else 0.0
         if double or self.paused:
             return
         if self.cfg["mode"] != "ptt":
@@ -5443,16 +6477,19 @@ class MainWindow(QMainWindow):
             self._discard_take()
             self.recording_active = False
             self.set_status("ready", tr("Discarded (held {dur}s)", dur=f"{duration:.1f}"))
+            self._too_short()
             return
         self.stop_and_transcribe(mode)
         self.recording_active = False
 
     # ------------------------------------------------------------------ pie menu
-    def _pie_start(self, pos=None, reopen=False):
+    def _pie_start(self, pos=None, reopen=False, alone=""):
         """Hotkey went down: start reading the pointer, show the circle
         (around pos, default the pointer). reopen: from the pill, keeping
-        what was picked and gathered so far."""
+        what was picked and gathered so far. alone: the circle as its centre
+        alone, named so (the key of "Do it")."""
         if not reopen:
+            self._woken = False
             self._pie_lock = None
             self._hide_pill()
             self._tile = None
@@ -5467,18 +6504,28 @@ class MainWindow(QMainWindow):
             self._tile["reopened"] = True
             self._pie_show(self._tile["places"], pos, title=self._tile["name"])
             return
+        dlg = self._trying()
+        if not alone and dlg is not None and (dlg.page() == "try" or self.cfg.get("do_key")):
+            alone = pie.centre_label(self.cfg)      # the first sentence: nothing to pick, so nothing to pick by accident
+        if alone:
+            self._pie_show([], pos, centre=alone)
+            return
         ring = self._offer_new_webhook([self._usable(m) for m in pie.ring(self.cfg)])
+        if (not any(m for m in ring if not pie.is_spot(m)) and not self.cfg.get("polish_enabled")
+                and not self.cfg.get("circle_hint_shown")):
+            # A new install: the hotkey works, but nobody would learn of the
+            # circle's places. Spot, on a new circle, works without them.
+            self.cfg["circle_hint_shown"] = True
+            core.save_config(self.cfg)
+            core.notify(tr("The circle with Email and translations needs written text: switch it on in "
+                           "Settings > Written text. Until then the text arrives as spoken."), timeout_ms=10000)
         if not any(ring):
             # Nothing to pick: the circle still shows, as its centre alone, so
             # the user sees that the key was taken and it is recording.
             ring = []
-            if not self.cfg.get("polish_enabled") and not self.cfg.get("circle_hint_shown"):
-                # A new install: the hotkey works, but nobody would learn of the circle's places.
-                self.cfg["circle_hint_shown"] = True
-                core.save_config(self.cfg)
-                core.notify(tr("The circle with Email, Short message and translations needs written text: switch it "
-                               "on in Settings > Written text. Until then the text arrives as spoken."), timeout_ms=10000)
         self._pie_show(ring, pos)
+        if self.cfg.get("trail_token") and pie.has_spot(self.cfg):
+            self._trails().due()            # Spot's Trails, fetched anew now and then: shown at a later press
 
     def _offer_new_webhook(self, ring):
         """The quick way to a webhook entry: with a new webhook's address on
@@ -5559,14 +6606,17 @@ class MainWindow(QMainWindow):
             places = [self._usable(x) for x in m["places"]]
             return dict(m, places=places) if any(places) else None
         if (self.cfg.get("polish_enabled") or m["id"] in pie.ASK_IDS or m["id"] == pie.VERBATIM_ID
-                or pie.is_agent_mode(m) or pie.is_webhook_mode(m)):
+                or pie.is_agent_mode(m) or pie.is_webhook_mode(m) or pie.is_spot(m) or pie.is_assist(m)):
             return m
         return None
 
-    def _pie_show(self, ring, pos=None, title=""):
+    def _pie_show(self, ring, pos=None, title="", centre=""):
         """Show these places as the circle around pos (default the pointer)
-        and read the pointer against it. title: a tile's circle."""
+        and read the pointer against it. title: a tile's circle. centre:
+        what the centre says, other than the setting's (no corner of the
+        last dictation then)."""
         self._pie_modes = ring                      # None where a place is empty
+        self._live_anchor = None                    # a circle just shown: the text card waits for a fresh rest
         modes = [m or {"name": ""} for m in ring]
         overlay = pie.use_overlay()
         follow = overlay and pie.follows_pointer()
@@ -5575,9 +6625,9 @@ class MainWindow(QMainWindow):
         if overlay:
             if self._pie is None:
                 self._pie = pie.PieOverlay()
-            self._pie.centre_name = pie.centre_label(self.cfg)
+            self._pie.centre_name = centre or pie.centre_label(self.cfg)
             # The corner of the last dictation: on the first circle only.
-            redo = self._tile is None and not self._pie_reopened and bool(self.last_raw)
+            redo = self._tile is None and not self._pie_reopened and bool(self.last_raw) and not centre
             centre = self._pie.show_at(modes, pos, title=title, redo=redo,
                                        again=bool((self._tile or {}).get("redo")))
             self._redo_since = 0.0
@@ -5607,7 +6657,7 @@ class MainWindow(QMainWindow):
         if overlay:
             self._pie_timer.start()
         else:
-            pie.gnome_osd(pie.centre_label(self.cfg))
+            pie.gnome_osd(centre or pie.centre_label(self.cfg))
 
     def _pie_stop(self):
         """Hotkey released or recording cancelled. Returns the chosen mode
@@ -5659,13 +6709,18 @@ class MainWindow(QMainWindow):
         self._hide_pill()
         if self._pie is not None and self._pie.isVisible():
             self._pie.hide()
+        return self._chosen(seg, path, half)
+
+    def _chosen(self, seg, path, half):
+        """The mode a place of the circle shown (with the pieces of its arcs
+        and its half) stands for; None for the centre."""
         if seg is None or seg >= len(self._pie_modes):
             return None
         chosen = self._pie_modes[seg]
         if (chosen or {}).get("places"):
             return None                          # a tile never opened: as spoken
         # The pieces of the arcs ("Ask your bot": Local or Claude, the model,
-        # how long to think) ride along.
+        # how long to think; Spot: the Trail) ride along.
         picked = pie.chosen_pieces(chosen, path)
         if picked:
             chosen = dict(chosen, choices=[c.get("id", "") for c in picked], choice=picked[-1].get("id", ""),
@@ -5773,6 +6828,10 @@ class MainWindow(QMainWindow):
                 self.tracker.segment, list(self.tracker.path), self.tracker.half)
             self._pie.set_state(seg, self.tracker.vector(), path, half, self._tile_progress())
             self._shown = (seg, list(path), half)
+            if not self._woken and seg is not None and seg < len(self._pie.modes) and (self._pie.modes[seg] or {}).get("id") == pie.PC_ID:
+                self._woken = True               # the pointer rests on "Do it" and the person still speaks
+                self.assist.get_ready(self._press_wid)
+            self._spot_follow()
             # The centre lets clicks through on the first circle (a quick
             # Ctrl+click on a link); opened again from the pill it is
             # "Verbatim", a place like the others.
@@ -5936,6 +6995,7 @@ class MainWindow(QMainWindow):
         self._pie.hide()
         self._hide_strip()
         self._pie_open = self._pie_reopened = False
+        self._spot_follow()                # folded, the release takes the place clicked before
         if self.listener is not None:
             self.listener.track_motion = False
         if self._pill is None:
@@ -6004,6 +7064,7 @@ class MainWindow(QMainWindow):
             self._pie_lock = (seg, path, half) if seg is not None else None
             self._pill.set_text(self._lock_label(), len(self.sources))
             name = self._lock_label()
+            self._spot_follow_lock()
         elif self._pie is not None and self._pie.isVisible():
             if self._redo_keep is not None or self._confirming():
                 return                   # the corner of the last dictation, or a place yet to count: _pie_tick
@@ -6012,17 +7073,39 @@ class MainWindow(QMainWindow):
             pie.gnome_osd(name)
         self.set_status("recording", tr("Recording... ({name})", name=name) if seg is not None else tr("Recording..."))
 
+    def _open_ear(self):
+        """The microphone goes on with the key, before the windows are looked at. start_recording goes on with it, or it is
+        thrown away unheard (Recorder.forget)."""
+        if core.provider_key(self.cfg):
+            try:
+                self.recorder.prepare()
+            except Exception as e:      # noqa: BLE001 — start_recording tries again and says what is wrong
+                core.log.info("the microphone did not open at once: %s", type(e).__name__)
+
     def start_recording(self) -> bool:
         if not core.provider_key(self.cfg):
-            self.set_status("error", tr("No API key — open Settings"))
+            self.recorder.forget()
+            if core.PROVIDERS.get(self.cfg.get("provider"), {}).get("trail"):
+                self.set_status("error", tr("Brepper Online: not signed in — open Settings > Trail"))
+            elif core.PROVIDERS.get(self.cfg.get("provider"), {}).get("is_local"):
+                self._refresh_setup()
+                if self._trying() is None:          # (there it stands already, with a bar)
+                    core.notify(self._loading_text(), timeout_ms=5000)
+                    if not self.speech_load.busy() and self._setup_dlg is None:
+                        QTimer.singleShot(0, self.open_setup)
+            else:
+                self.set_status("error", tr("No API key — open Settings"))
             return False
         try:
             self.recorder.start()
         except Exception as e:
             core.log.exception("could not open the microphone")
-            self.on_error(tr("Microphone: {err}", err=e))
+            import this_pc
+            self.on_error(this_pc.microphone_trouble(this_pc.microphone()) or tr("Microphone: {err}", err=e))
             return False
         self._start_live_take()
+        if self._trying() is not None:
+            self._setup_dlg.listening(True)
         self.set_status("recording", tr("Recording..."))
         return True
 
@@ -6043,6 +7126,9 @@ class MainWindow(QMainWindow):
         live, self._live_take = self._live_take, None
         if live is not None:
             live.cancel()
+        self._edit_take = False
+        if self._live_card is not None:
+            self._live_card.set_content(edit=False)
         self._hide_live_card()
 
     def _on_live_text(self, text):
@@ -6052,6 +7138,10 @@ class MainWindow(QMainWindow):
         self._live_text = text
         if self._live_card is not None and self._live_card.isVisible():
             self._live_card.set_content(text=text)
+        if self._spot_target is not None:
+            self._spot_target.dictation_live(text)
+        elif self._spot_take and self._spot is not None:
+            self._spot.set_live(text)
 
     def _hide_live_card(self):
         if self._live_card is not None and self._live_card.isVisible():
@@ -6108,9 +7198,10 @@ class MainWindow(QMainWindow):
 
     def _release_place(self, p):
         """The place a release would take with the pointer at p, as _pie_stop
-        reads it: the place pointed at; in a circle opened again from the
-        pill, off its places, the place clicked before (_pie_lock)."""
-        if self._pie_reopened and self._pie is not None and not self._pie.on_places(p, centre=True):
+        reads it: the place pointed at; folded, or in a circle opened again
+        from the pill off its places, the place clicked before (_pie_lock)."""
+        if not self._pie_open or (self._pie_reopened and self._pie is not None
+                                  and not self._pie.on_places(p, centre=True)):
             seg, path, half = self._pie_lock or (None, [], None)
             return seg, list(path), half
         return self.tracker.segment, list(self.tracker.path), self.tracker.half
@@ -6130,6 +7221,20 @@ class MainWindow(QMainWindow):
         # whole pipeline (stop + transcribe) onto a worker thread and update
         # status immediately from the main thread instead.
         self.set_status("transcribing", tr("Transcribing..."))
+        if self._setup_dlg is not None:
+            self._setup_dlg.listening(False)
+        if pie.is_spot(mode):
+            if not self._spot_take:
+                self._open_spot_live()          # let go on Spot: its window at once, the words follow
+            self._spot_aim(mode, picked=True)   # on the Trail of the piece let go on
+            if pie.trail_of(mode) == pie.MORE_TRAILS:
+                self._spot.offer_trails()
+            self._spot_take = False             # the take is over; its words come with spot_words
+            self._spot.stop_listening()
+        elif self._spot_take:
+            self._spot_take = False             # Spot was picked, then another place
+            if self._spot is not None:
+                self._spot.cancel_take()
         # Detach here, on the GUI thread: the take now belongs to the worker,
         # so pressing the hotkey again right away starts a fresh recording
         # instead of being swallowed by the worker's delayed stop.
@@ -6138,7 +7243,7 @@ class MainWindow(QMainWindow):
         wanted = self.cfg.get("polish_enabled") or history.enabled(self.cfg) or self.sources
         ctx = polish.active_window() if wanted else ("", "")
         shots, pictures = [], None
-        if pie.is_webhook_mode(mode):
+        if pie.is_webhook_mode(mode) or pie.is_assist(mode):
             self.sources = []                       # a webhook gets the words and the window, no pictures
         elif pie.is_agent_mode(mode) and mode.get("output") in (pie.OUT_TYPE, pie.OUT_QUIET):
             pictures = self._agent_pictures()       # no answer window takes them: they go with the words
@@ -6146,8 +7251,17 @@ class MainWindow(QMainWindow):
             shots = self._save_shots()
         redo, self._redo_text = self._redo_text, None     # let go in the circle of the last dictation
         live, self._live_take = self._live_take, None
+        edit = None
+        if self._edit_take and self._live_card is not None and redo is None:
+            # The card was clicked: the words open there to edit, and go on
+            # to the window in front now once they are sent.
+            edit = {"spot": self._live_card.geometry().topLeft(), "wid": self._active_wid()}
+        self._edit_take = False
+        if self._live_card is not None:
+            self._live_card.set_content(edit=False)
         self._hide_live_card()
-        threading.Thread(target=self._stop_and_transcribe_worker, args=(take, ctx, mode, shots, pictures, redo, live),
+        threading.Thread(target=self._stop_and_transcribe_worker, args=(take, ctx, mode, shots, pictures, redo, live,
+                                                                         edit, self._spot_target is not None),
                          daemon=True).start()
 
     def _agent_pictures(self):
@@ -6195,12 +7309,23 @@ class MainWindow(QMainWindow):
 
     def _discard_take(self):
         self._redo_text = None          # nothing goes, the last dictation neither
+        if self._setup_dlg is not None:
+            self._setup_dlg.listening(False, dropped=True)
+        if self._spot_take:
+            self._spot_take = False
+            if self._spot is not None:
+                self._spot.cancel_take()
+        target, self._spot_target = self._spot_target, None
+        if target is not None:
+            target.dictation_end("")
         self._end_live_take()
         take = self.recorder.detach()
         threading.Thread(target=core.Recorder.finish, args=(take,), daemon=True).start()
 
     def _stop_and_transcribe_worker(self, take, ctx=("", ""), mode=None, shots=(), pictures=None, redo=None,
-                                    live=None):
+                                    live=None, edit=None, into_trail=False):
+        """into_trail: dictated into the Spot window or a reply under a Spot
+        (_spot_target), a Spot's take as much as one let go on Spot."""
         if redo is not None:
             # The circle of the last dictation: its words again, through the
             # place let go on; what was said meanwhile does not count.
@@ -6228,6 +7353,7 @@ class MainWindow(QMainWindow):
             live.cancel()
         if audio is None:
             core.log.warning("no audio captured (mic delivered no frames)")
+            self._plain = self._nothing_heard(TOO_SHORT_S, 0)
             self.bridge.error.emit(tr("No audio captured — check the microphone"))
             return
         secs = len(audio) / core.SAMPLE_RATE
@@ -6239,10 +7365,23 @@ class MainWindow(QMainWindow):
                 # What a workstation that may keep the dictation notes with it;
                 # a question for a bot is no dictation, it never keeps that.
                 extra = dict(app=ctx[0], mode=(mode or {}).get("name", ""),
-                             may_keep=not (mode and mode.get("id") in pie.ASK_IDS))
+                             may_keep=not (mode and (mode.get("id") in pie.ASK_IDS or pie.is_assist(mode))))
             if live is not None:
                 extra["live"] = live
+            if pie.is_spot(mode) or into_trail:
+                extra["spot"] = True        # Brepper Online takes a Spot's takes only, and keeps their words
+            if pie.is_assist(mode):
+                named = misheard.hints(self.cfg, self._press_wid, core.heard_elsewhere(self.cfg))
+                if named:
+                    extra["hints"] = named
             text = core.transcribe(audio, self.cfg, **extra)
+        except core.Refused as e:
+            # The speech recognition said no and why (a take not for a Spot,
+            # Trail's limit for the day): a sentence to show, not a failure
+            # to replay, so no recording is kept.
+            core.log.info("take refused: %.1fs audio", secs)
+            self.bridge.error.emit(str(e))
+            return
         except Exception as e:
             # A network error, HTTP 5xx or a recognizer that failed to load:
             # the case where the audio matters most, so it is kept too (#12).
@@ -6253,8 +7392,8 @@ class MainWindow(QMainWindow):
                 kept = tr(" — recording kept in {dir}", dir=core.FAILED_DIR)
             self.bridge.error.emit(f"{e}{kept}")
             return
-        core.log.info("transcribed %.1fs audio, peak %d, %d chars in %.1fs",
-                      secs, peak, len(text or ""), time.monotonic() - t0)
+        core.log.info("transcribed %.1fs audio, peak %d, %d chars in %.1fs, microphone there after %s ms",
+                      secs, peak, len(text or ""), time.monotonic() - t0, self.recorder.opened_ms)
         if mode and mode.get("new_webhook"):
             self.bridge.new_webhook.emit(text or "", dict(mode))    # what was said names it
             return
@@ -6278,10 +7417,70 @@ class MainWindow(QMainWindow):
             else:
                 why = tr("no speech recognised")
                 core.keep_failed_audio(audio)
+            self._plain = self._nothing_heard(secs, peak)
             self.bridge.error.emit(tr("Nothing transcribed ({secs}s) — {why}", secs=f"{secs:.1f}", why=why))
             return
         self.last_raw = text
+        if edit is not None:
+            # The text card was clicked: first the words to edit (_on_edit_take).
+            self.bridge.edit_take.emit(text, dict(edit, secs=secs, ctx=ctx, mode=mode, shots=shots, pictures=pictures))
+            return
         self._use_words(text, secs, ctx, mode, shots, pictures)
+
+    def _on_edit_take(self, text, job):
+        """The words of a take whose card was clicked, in pie.EditCard where
+        the card was: Enter sends them on as the take would have gone,
+        Escape throws them away. GUI thread."""
+        self.set_status("ready", tr("Ready"))
+        card = self._edit_card
+        if card is None:
+            card = self._edit_card = pie.EditCard()
+            card.sent.connect(self._edit_sent)
+            card.discarded.connect(self._edit_discarded)
+        self._editing = dict(job, heard=text)
+        mode = job.get("mode")
+        card.open(text, (mode or {}).get("name") or "", pie.centre_label(self.cfg), job["spot"])
+
+    def _edit_discarded(self):
+        if self._editing is not None:
+            core.log.info("edited take discarded")
+        self._editing = None
+
+    def _edit_sent(self, edited):
+        """The edited words go on to the window they were meant for, as the
+        take would have gone; words swapped for ones that sound alike are
+        learnt into Names and terms (corrections.py). GUI thread."""
+        job, self._editing = self._editing, None
+        edited = (edited or "").strip()
+        if job is None or not edited:
+            return
+        import corrections
+        pairs = corrections.learnable(job["heard"], edited)
+        if pairs:
+            self.cfg["vocabulary"] = corrections.add_to_vocabulary(self.cfg.get("vocabulary", ""), pairs)
+            core.save_config(self.cfg)
+            core.log.info("learnt from an edit: %d word(s) into Names and terms", len(pairs))
+            core.notify(tr("Learnt for next time: {pairs}", pairs=", ".join(f"{w} → {r}" for w, r in pairs)),
+                        urgency="low", timeout_ms=5000)
+        core.log.info("edited take sent: %d chars (heard %d)", len(edited), len(job["heard"]))
+        threading.Thread(target=self._edited_worker, args=(job, edited), daemon=True).start()
+
+    def _edited_worker(self, job, edited):
+        self._focus_back(job.get("wid"))
+        self.last_raw = edited
+        self._use_words(edited, job["secs"], job["ctx"], job["mode"], job["shots"], job["pictures"])
+
+    def _focus_back(self, wid):
+        """The window that was in front at the release gets the focus back
+        from the edit card. Worker thread."""
+        if core.IS_WINDOWS:
+            self.focus.restore()
+        elif wid and os.environ.get("XDG_SESSION_TYPE") != "wayland" and shutil.which("xdotool"):
+            try:
+                subprocess.run(["xdotool", "windowactivate", "--sync", str(wid)], capture_output=True, timeout=2)
+            except (OSError, subprocess.SubprocessError):
+                core.log.info("could not give the focus back to window %s", wid)
+        time.sleep(0.3)        # the window manager hands the focus over
 
     def _for_marked(self, mode) -> bool:
         """Can this place work on marked text without words? One for the
@@ -6290,7 +7489,7 @@ class MainWindow(QMainWindow):
         nothing."""
         if not mode or not self.cfg.get("polish_enabled") or mode.get("new_webhook"):
             return False
-        if mode.get("id") in pie.ASK_IDS or mode.get("id") == pie.VERBATIM_ID:
+        if mode.get("id") in pie.ASK_IDS or mode.get("id") == pie.VERBATIM_ID or pie.is_assist(mode):
             return False
         return not (pie.is_agent_mode(mode) or pie.is_webhook_mode(mode))
 
@@ -6366,6 +7565,102 @@ class MainWindow(QMainWindow):
             self._results.remove(win)
         win.deleteLater()
 
+    # ------------------------------------------------------------------ "Do it": its key, and stopping it
+    def _at_work(self, asking=False) -> list:
+        """The answer windows whose task works on the screen right now, not
+        those that wait for an answer to a question; asking: those too (Esc
+        ends every task there is, wherever it is pressed)."""
+        return [w for w in self._answers if w.backend == "pc" and w.streaming and not w.gone
+                and getattr(w, "client", None) is not None and (asking or w.open_question() is None)]
+
+    @staticmethod
+    def _own_key(wins) -> bool:
+        """Is a key now one a task presses itself (AltGr for an @, Ctrl for
+        Ctrl+L), or its echo? Windows says of each key whether a program
+        sent it (start_listener); on Linux only this tells."""
+        import pc_picture
+        return any(pc_picture.pressing(w.client) for w in wins)
+
+    def _stop_work(self, wins):
+        for w in wins:
+            self._stop_turn(w)
+
+    def _goes_on(self) -> bool:
+        """Does a task go on while the person works with the mouse and the keys (pc_on_touch)? A lesson does: it is them who click."""
+        return pc_place.goes_on(self.cfg) or lesson.teaching()
+
+    def _dictating(self) -> bool:
+        """Is something said, or on its way into the window in front, just now? "Do it" does not take the front meanwhile
+        (pc_place.speaking). Any thread."""
+        state, since = self._status
+        self._typers = [t for t in self._typers if t.is_alive()]
+        return bool(self.key_held or self.recording_active or self.recorder.recording or self._typers or self._commanding
+                    or state == "transcribing" and time.monotonic() - since < 60)
+
+    def on_do_key_press(self):
+        """The key of "Do it" (do_key, e.g. Shift) went down. A task at work
+        stops. Held alone a moment (DO_KEY_WAIT_MS), it records as the hotkey
+        does, the circle its centre alone: what is said goes to "Do it" at
+        the release, nothing to pick. Not while the hotkey is down
+        (Ctrl+Shift+T) or a recording runs."""
+        at_work = self._at_work()
+        if at_work and self._own_key(at_work):
+            return                               # a capital letter it types
+        self._tap_stops = bool(at_work) and self._goes_on()
+        if not self._tap_stops:                  # (Shift for a capital letter somewhere else: only alone it means the task)
+            self._stop_work(at_work)
+        self.assist.quiet()
+        if self.key_held or self.paused or self.recording_active:
+            return
+        self.key_held = self._do_key_down = self._do_key_waits = True
+        self.combo = False
+        self._clicks = 0
+        self.press_time = pressed = time.monotonic()
+        if pressed - self._typed_at > TYPES_S and not self.recorder.by_bluetooth():      # what is said in that moment already is not lost
+            self._open_ear()
+        QTimer.singleShot(DO_KEY_WAIT_MS, lambda: self._do_key_start(pressed))
+
+    def _do_key_start(self, pressed):
+        """The key of "Do it" still down, alone: the recording begins."""
+        if not self._do_key_down or self.press_time != pressed or self.combo:
+            if self.press_time == pressed or not self.key_held:
+                self.recorder.forget()
+            return       # let go, or a capital letter (Shift + a key), or a click
+        self._do_key_waits = False
+        self._stop_work(self._at_work() if self._tap_stops and not lesson.teaching() else [])
+        self._tap_stops = False
+        self.sources, self._last_click = [], 0.0
+        self._press_wid = self._active_wid()
+        self._press_title = self._active_title()
+        self._answer_target = self._focused_answer()
+        self._capture_context()
+        if self.start_recording():
+            self.recording_active = True
+            self.assist.get_ready(self._press_wid)
+            self._pie_start(alone=tr("Do it"))
+
+    def on_do_key_release(self):
+        if not self._do_key_down:
+            return
+        self._do_key_down = self.key_held = False
+        self.recorder.forget()                   # (nothing there once the take began)
+        if self._tap_stops and not self.combo and not self._clicks:
+            self._stop_work(self._at_work())     # a tap
+        if not self.recording_active:
+            if self._do_key_waits and not self.combo and self._trying() is not None:
+                self._too_short()
+            return                               # let go before it recorded, or a shortcut cancelled it
+        self._pie_stop()
+        held = time.monotonic() - self.press_time
+        if self.combo or self._clicks or held < max(float(self.cfg.get("threshold", 0.0)), TAP_S + DO_KEY_WAIT_MS / 1000):
+            self._discard_take()                 # Shift+click, or too short to hold a word
+            self.set_status("ready", tr("Ready"))
+            if not self.combo and not self._clicks:
+                self._too_short()
+        else:
+            self.stop_and_transcribe(pie.assist_entry(self.cfg, pie.PC_ID))
+        self.recording_active = False
+
     def _use_words(self, text, secs, ctx, mode, shots=(), pictures=None):
         """The words of a dictation, or of the last one again, through the
         place chosen: as spoken, polished, to an agent or a webhook. Worker
@@ -6377,6 +7672,12 @@ class MainWindow(QMainWindow):
         elif centre and pie.centre_writes(self.cfg):
             mode = pie.clean_entry(self.cfg)   # Settings > Circle > Centre: written text
         mode_name = (mode or {}).get("name", "")
+        if pie.is_spot(mode):
+            self._spot_words(raw, secs, ctx)
+            return
+        if pie.is_assist(mode):
+            self._assist_words(mode, raw)
+            return
         if mode and (mode.get("id") in pie.ASK_IDS or pie.is_agent_mode(mode) or pie.is_webhook_mode(mode)):
             self._copy_address()
         if pie.is_webhook_mode(mode):
@@ -6439,6 +7740,43 @@ class MainWindow(QMainWindow):
             self._shots[text] = shots          # typed after the text (on_transcribed)
         self.bridge.transcribed.emit(text, raw, mode_name)
         self._remember(text, raw, secs, ctx, mode_name)
+
+    def _assist_words(self, mode, raw):
+        """Said on "Recall" or "Do it": a command that needs no model is
+        done at once, with a word at the pointer; the rest goes to the answer
+        window. Worker thread."""
+        backend = "recall" if mode.get("id") == pie.RECALL_ID else "pc"
+        raw = misheard.put_right(self.cfg, raw, self._press_wid)
+        if backend == "pc" and pc_place.says_end(raw) and self._at_work():
+            self.bridge.quiet_started.emit()
+            self.bridge.stop_task.emit()
+            return
+        if backend == "recall" and lesson.remark(raw):      # "I can't find it" is for the lesson, whatever key was held
+            self.bridge.quiet_started.emit()
+            pc_place.touched()
+            return
+        if backend == "pc" and not any(w.open_question() for w in list(self._answers) if not w.gone):
+            # (A question that waits hears the words first: "no" is an answer, whatever else it could mean.)
+            self.bridge.quiet_started.emit()
+            t1 = time.monotonic()
+            self._commanding = True              # the window it opens is theirs, not one of a task that runs behind
+            try:
+                done = self.assist.instant(raw, self._press_wid)
+            except Exception as e:  # noqa: BLE001 — then the model may try
+                core.log.exception("pc: instant command")
+                done = None
+                if not isinstance(e, (OSError, RuntimeError)):
+                    self.assist.say(assist_ui.error_text(e), False)
+                    return
+            finally:
+                pc_place.touched()
+                self._commanding = False
+            if done is not None:
+                core.log.info("pc: instant command %s in %.2fs", "done" if done.ok else "failed", time.monotonic() - t1)
+                self.assist.done(done)
+                self.bridge.did.emit(bool(done.ok), done.text or "")
+                return
+        self.bridge.ask_bot.emit(raw, "", False, backend, "", "", False)
 
     # ------------------------------------------------------------------ a star on GitHub, asked once
     def _build_star_box(self, v):
@@ -6558,7 +7896,13 @@ class MainWindow(QMainWindow):
         if not text:
             core.notify(tr("Nothing dictated yet"), timeout_ms=2500)
             return
-        threading.Thread(target=self._insert_worker, args=(text, refocus, keep), daemon=True).start()
+        self._types(self._insert_worker, text, refocus, keep)
+
+    def _types(self, fn, *args):
+        """Puts words into the window in front, on a thread of its own; _dictating() knows of it."""
+        t = threading.Thread(target=fn, args=args, daemon=True)
+        t.start()
+        self._typers = [*self._typers, t]
 
     def _insert_worker(self, text, refocus, keep=False):
         if refocus:
@@ -6580,12 +7924,15 @@ class MainWindow(QMainWindow):
         core.notify(tr("Copied to the clipboard"), timeout_ms=1500)
 
     def open_history(self, tab=None):
-        """The history window; tab: "conversations" opens it on that tab."""
+        """The history window; tab: "conversations" or "recall" opens it on that tab."""
         if self._history_win is None:
             self._history_win = HistoryWindow(self)
         self._history_win.refresh()
         if tab == "conversations":
             self._history_win.tabs.setCurrentIndex(1)
+        elif tab == "recall":
+            self._history_win.tabs.setCurrentWidget(self._history_win.recall_page)
+            self._history_win.recall_page.load()
         self._history_win.showNormal()
         self._history_win.raise_()
         self._history_win.activateWindow()
@@ -6593,6 +7940,22 @@ class MainWindow(QMainWindow):
     def on_transcribed(self, text, raw="", mode_name=""):
         if text:
             QTimer.singleShot(0, lambda t=text: self._count_for_star(t))   # after the text is on its way
+        dlg = self._trying()
+        if dlg is not None and text:
+            dlg.heard(text)                     # the first try: the words show there, whatever has the cursor
+            self.last_text = text
+            self.last.setPlainText(text)
+            self.set_status("ready", tr("Ready"))
+            return
+        spot, self._spot_target = self._spot_target, None
+        if spot is not None:
+            # Dictated in the Spot window: the words go in at its cursor.
+            spot.dictation_end(text)
+            if text:
+                self.last_text = text
+            self._answer_target = None
+            self.set_status("ready", tr("Ready"))
+            return
         target, self._answer_target = self._answer_target, None
         if text and target is not None and not target.gone:
             # Dictated into an answer window: the words go into its follow-up field,
@@ -6611,7 +7974,7 @@ class MainWindow(QMainWindow):
             shots = self._shots.pop(text, [])
             over_marked, self._marked_out = text == self._marked_out, None
             out = core.with_trailing_space(text) if self.cfg.get("trailing_space", True) and not over_marked else text
-            threading.Thread(target=self._type_out, args=(out, app, method, shots), daemon=True).start()
+            self._types(self._type_out, out, app, method, shots)
             if raw and raw != text:
                 tag = f" [{mode_name}]" if mode_name else ""
                 self.last.setPlainText(text + "\n\n" + tr("— as spoken{tag}: {raw}", tag=tag, raw=raw))
@@ -6640,7 +8003,22 @@ class MainWindow(QMainWindow):
         self.tray.showMessage(core.APP_NAME, msg, icon, timeout_ms)
 
     def on_error(self, msg):
+        plain, self._plain = self._plain, ""
+        dlg = self._trying()
+        if dlg is not None:
+            dlg.trouble(plain or msg[:300])
+            self.set_status("ready", tr("Ready"))
+            return
+        if self.cfg.get("first_days"):
+            msg = plain or msg                  # who has just begun gets the sentence, not the measurements
         self.set_status("error", tr("Error: {msg}", msg=msg[:80]))
+        if self._spot is not None and self._spot.live and not self._spot_take:
+            self._spot.finish(None)              # the words heard so far stay in the Spot window,
+            self._spot.take_failed(msg)          # with why no more came, where it was spoken
+        if self._spot_target is not None:
+            target, self._spot_target = self._spot_target, None
+            target.dictation_end("")
+            target.take_failed(msg)
         # The window is usually hidden in the tray, so the status label alone
         # means the dictation fails without anyone noticing.
         threading.Thread(target=core.notify, args=(msg[:200], "critical", 5000), daemon=True).start()
@@ -6652,6 +8030,7 @@ class MainWindow(QMainWindow):
             try:
                 import local_stt
                 local_stt.select(self.cfg.get("model", ""))
+                local_stt.take_hints((self.cfg.get("pc_enabled") or self.cfg.get("recall_enabled")) and self.cfg.get("do_put_right", True))
             except ImportError:
                 pass
 
@@ -6664,8 +8043,10 @@ class MainWindow(QMainWindow):
                                          self.copy_last_btn.setText(tr("Copy"))))
 
     def set_status(self, state, msg):
+        self._status = state, time.monotonic()
         bg, fg = STATUS_STYLES.get(state, STATUS_STYLES["ready"])
         sp = theme.SPACE
+        self.face.show_state(FACES.get(state, "calm"))
         self.status_label.set_status(msg,
             f"padding: {sp['xl'] + 4}px;"
             f" border-radius: {theme.RADIUS['panel']}px; background: {bg}; color: {fg};"
@@ -6716,6 +8097,9 @@ def show_server_name():
         user = getpass.getuser()
     except Exception:
         user = "user"
+    if core.HOME:                       # a second Brepper with a folder of its own (DICTATE_HOME)
+        import zlib
+        user += f"-{zlib.crc32(str(core.CONFIG_DIR).lower().encode()):08x}"
     return f"{SHOW_SERVER}-{user}"
 
 
@@ -6845,12 +8229,16 @@ def main():
     # otherwise never yields to Python's SIGINT handler.
     import signal
     signal.signal(signal.SIGINT, signal.SIG_DFL)
+    # Threads that read a lot (the names of all programs and files, right after "Do it" is switched on) give the window its turn
+    # at once: with Python's usual 5 ms it stood still for up to 2.5 s, and a key pressed then came too late.
+    sys.setswitchinterval(0.0002)
     if core.IS_WINDOWS:
         # Without its own ID the taskbar files Dictate under pythonw.exe and
         # shows the Python icon.
         import ctypes
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("winidi.Dictate")
     app = QApplication(sys.argv)
+    tidy.Tidy(app)
     app.setApplicationName("Dictate")
     core.pin_mac_keyboard_layout()
     if not core.mac_may_send_keys():

@@ -158,14 +158,15 @@ def test_the_outer_arc_splits_its_segment_clockwise():
     import math
     def vec(deg, r=far):
         return r * math.sin(math.radians(deg)), -r * math.cos(math.radians(deg))
-    assert pie.sub_for(*vec(230), 4, 3, 4) == 0
-    assert pie.sub_for(*vec(260), 4, 3, 4) == 1
-    assert pie.sub_for(*vec(280), 4, 3, 4) == 2
-    assert pie.sub_for(*vec(310), 4, 3, 4) == 3
-    assert pie.sub_for(*vec(270, pie.SUB_ZONE - 5), 4, 3, 4) is None     # not far enough out
-    assert pie.sub_for(*vec(0), 4, 3, 4) is None                          # not this segment
+    span = pie.arc_span(4, 4)
+    assert pie.sub_for(*vec(230), 4, 3, 4, span) == 0
+    assert pie.sub_for(*vec(260), 4, 3, 4, span) == 1
+    assert pie.sub_for(*vec(280), 4, 3, 4, span) == 2
+    assert pie.sub_for(*vec(310), 4, 3, 4, span) == 3
+    assert pie.sub_for(*vec(270, pie.SUB_ZONE - 5), 4, 3, 4, span) is None     # not far enough out
+    assert pie.sub_for(*vec(0), 4, 3, 4, span) is None                          # not this segment
     # The top place (segment 0) wraps around 12 o'clock: 315..45 degrees.
-    assert pie.sub_for(*vec(320), 4, 0, 4) == 0 and pie.sub_for(*vec(40), 4, 0, 4) == 3
+    assert pie.sub_for(*vec(320), 4, 0, 4, span) == 0 and pie.sub_for(*vec(40), 4, 0, 4, span) == 3
 
 
 def test_tracker_reports_the_arc_piece_and_arrow_keys_clear_it():
@@ -265,12 +266,13 @@ def test_fit_slots_moves_what_would_fall_off():
 
 
 def test_arcs_of_a_narrow_place_span_a_quarter_and_hold_the_place():
-    assert pie.arc_span(4) == 90 and pie.arc_span(8) == 90 and pie.arc_span(3) == 120
+    assert pie.arc_span(4, 4) == 90 and pie.arc_span(8, 4) == 90 and pie.arc_span(3, 4) == 120
     n, seg = 8, 6                         # the place at 9 o'clock, 45 degrees wide
     r = pie.SUB_ZONE + 10
     at = lambda deg: (r * math.sin(math.radians(deg)), -r * math.cos(math.radians(deg)))
     # Its arcs reach from 225 to 315 degrees: 4 pieces of 22.5 degrees.
-    assert pie.sub_for(*at(230), n, seg, 4) == 0 and pie.sub_for(*at(310), n, seg, 4) == 3
+    span = pie.arc_span(n, 4)
+    assert pie.sub_for(*at(230), n, seg, 4, span) == 0 and pie.sub_for(*at(310), n, seg, 4, span) == 3
     changes = []
     t = pie.GestureTracker(changes.append)
     t.start(n, origin=(0, 0), subs={seg: 4})

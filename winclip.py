@@ -101,9 +101,10 @@ def _replace(items):
                 raise OSError(f"could not set clipboard format {fmt}")
 
 
-def paste(text):
+def paste(text, sure=None) -> bool:
     """Paste text into the focused window, then restore the clipboard, unless
-    somebody copied something else in the meantime."""
+    somebody copied something else in the meantime. sure(): asked right before
+    Ctrl+V; when it says no, nothing is pasted (False)."""
     data = text.replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-16-le") + b"\0\0"
     no_history = (b"\0\0\0\0", "ExcludeClipboardContentFromMonitorProcessing")
     items = [(CF_UNICODETEXT, data),
@@ -113,8 +114,11 @@ def paste(text):
         saved = _snapshot()
         _replace(items)
         ours = _user32.GetClipboardSequenceNumber()
-        with controller.pressed(keyboard.Key.ctrl):
-            controller.tap(keyboard.KeyCode.from_vk(VK_V))
-        time.sleep(RESTORE_AFTER)
+        go = sure is None or sure()
+        if go:
+            with controller.pressed(keyboard.Key.ctrl):
+                controller.tap(keyboard.KeyCode.from_vk(VK_V))
+            time.sleep(RESTORE_AFTER)
         if _user32.GetClipboardSequenceNumber() == ours:
             _replace(saved)
+    return go

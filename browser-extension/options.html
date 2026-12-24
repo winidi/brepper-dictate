@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Brepper</title>
+<style>
+:root { color-scheme: light dark; --line: light-dark(#e4e4e7, #3f3f46); --soft: light-dark(#52525b, #a1a1aa); }
+body { font: 14px/1.5 system-ui, "Segoe UI", sans-serif; margin: 0; padding: 16px 18px; width: 320px; box-sizing: border-box; }
+h1 { font-size: 16px; margin: 0 0 10px; }
+.row { display: flex; gap: 10px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--line); }
+.dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: #a1a1aa; }
+.dot.on { background: #16a34a; } .dot.held { background: #f59e0b; }
+p { margin: 10px 0 0; color: var(--soft); font-size: 13px; }
+.help { color: light-dark(#92400e, #fbbf24); }
+.dot.bad { background: #dc2626; }
+.old { display: flex; gap: 8px; align-items: baseline; margin-top: 12px; } .old input { width: auto; flex: none; }
+label { color: var(--soft); font-size: 12px; } input { width: 64px; font: inherit; font-size: 12px; }
+.note { padding-top: 10px; border-top: 1px solid var(--line); }
+.note textarea { width: 100%; box-sizing: border-box; min-height: 58px; resize: vertical; font: inherit; font-size: 13px; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: inherit; }
+.note div { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 6px; color: var(--soft); font-size: 12px; }
+.note button { font: inherit; font-size: 13px; padding: 4px 12px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: inherit; cursor: pointer; }
+.note button:disabled { opacity: .5; cursor: default; }
+#code { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; } #code[hidden] { display: none; } #code input { flex: 1; width: auto; min-width: 0; font-size: 13px; padding: 5px 8px; } #code button { font: inherit; font-size: 13px; padding: 4px 12px; } #code p { flex: 100%; margin: 0; }
+footer { margin-top: 12px; display: flex; justify-content: space-between; align-items: center; color: var(--soft); font-size: 12px; }
+</style>
+</head>
+<body>
+<h1>Brepper</h1>
+<div class="row"><span class="dot" id="line-dot"></span><span id="line"></span></div>
+<div class="row"><span class="dot" id="read-dot"></span><span id="read"></span></div>
+<p id="help" class="help" hidden></p>
+<form id="code" hidden><input id="code-text" type="password" autocomplete="off" spellcheck="false"><button id="code-go"></button><p id="code-said" class="help" role="status"></p></form>
+<form class="note" id="note" hidden><textarea id="note-text" maxlength="20000"></textarea><div><span id="note-said" role="status"></span><button id="note-save" type="submit"></button></div></form>
+<p id="where"></p>
+<p id="never"></p>
+<label class="old"><input id="do-it" type="checkbox"> <span id="do-it-name"></span></label>
+<footer><label><span id="port-name"></span> <input id="port" type="number" min="1" max="65535"></label><span id="version"></span></footer>
+<script src="pair.js"></script>
+<script src="options.js"></script>
+</body>
+</html>

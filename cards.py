@@ -31,6 +31,15 @@ already went out):
     whatsapp_draft_created recipient, text, attachment: drafted, not sent (Copy / Insert)
     photos_found     photos: id, original_name, taken_at, url (the photo, also its thumbnail)
 
+From Brepper itself (recall_agent.py, docs/recall-and-pc.md):
+
+    recall_found     hits: title, host, time (ms), quote, url, link, lines, block, page, typed,
+                     category, visits: what was read in the browser. The window gives each hit
+                     "_href" and "_show" (open the page at the passage) and "_read" (its text as it was read)
+
+    screenshot       name, path, png: a picture "Do it" took (pc_shot.py). png is bytes, which no bot can send: a path out of
+                     somebody else's answer is never opened.
+
 A card may bring buttons: "actions": [{"id", "label", "say"}]. Pressing
 one says `say` to the bot as the user's next message ("Yes, send the
 prepared email to … now."), so any agent can act on it with its own
@@ -190,6 +199,13 @@ def _email(c) -> str:
     return "\n".join(out)
 
 
+def _mail_draft(c) -> str:
+    """An email "Do it" writes (mail_draft.py), as it stands now. The answer window shows it as a sheet instead (mail_card.py)."""
+    import mail_draft
+    d = mail_draft.known(c.get("uid"))
+    return _email({**c, **(d.fields() if d else {})})
+
+
 CLOSING = ("email_sent", "done")
 
 
@@ -216,8 +232,14 @@ def _confirm(c) -> str:
 def _approval(c) -> str:
     """Hermes asks before it runs something: what it would run, as it is,
     and why it asks. Lines that would open or close a block of the answer
-    get an invisible mark, so the command stays in its own box."""
+    get an invisible mark, so the command stays in its own box. "own": the
+    PC control asks before a step, in plain words."""
+    if c.get("own") and c.get("_done"):               # answered: one line of it is enough
+        return f"*{_esc(c['_done'])}: {_esc(' · '.join(str(c.get('command') or '').splitlines()))}*"
     out = f"**{_esc(c.get('_done') or c.get('title') or tr('Please confirm'))}**"
+    if c.get("own"):
+        told = [ln for k in ("command", "reason") if c.get(k) for ln in str(c[k]).splitlines() if ln.strip()]      # each line of it on its own
+        return "\n\n".join([out] + [_esc(ln) for ln in told])
     if c.get("reason"):
         out += "\n\n" + _esc(tr("Hermes asks because: {why}", why=c["reason"]))
     lines = str(c.get("command") or "").expandtabs(4).splitlines() or [""]
@@ -334,16 +356,79 @@ def _photos(c) -> str:
     return _rows(photos, line, tr("Photos"))
 
 
+def when(ms, now=None) -> str:
+    """A time as people say it: "today, 14:05", "yesterday, 21:14", "Mon 14.12., 09:30", "14.12.2025"."""
+    try:
+        d = dt.datetime.fromtimestamp(float(ms) / 1000)
+    except (TypeError, ValueError, OSError, OverflowError):
+        return ""
+    now = now or dt.datetime.now()
+    days = (now.date() - d.date()).days
+    if days == 0:
+        return f"{tr('today')}, {d:%H:%M}"
+    if days == 1:
+        return f"{tr('yesterday')}, {d:%H:%M}"
+    return f"{_day(d)}, {d:%H:%M}" if 0 < days < 180 else f"{d:%d.%m.%Y}"
+
+
+QUOTE_MAX = 320
+
+
+def _recall_note(h) -> str:
+    """A note of the person's own: their words first, and as theirs; the page it was made on below, never the page's words
+    as if they had said them (what they had marked there is a quote)."""
+    out = [f"**{tr('Your note')}** · {when(h.get('time'))}".rstrip(" ·"), "  \n".join(_esc(x) for x in str(h.get("text") or "").split("\n") if x.strip())]
+    quote = " ".join(str(h.get("quote") or "").split())
+    if quote:
+        out.append("> " + _esc(quote if len(quote) <= QUOTE_MAX else quote[:QUOTE_MAX - 1].rstrip() + "…"))
+    title = _esc(h.get("title") or h.get("host"))
+    if title:
+        page = f"[{title}]({h['_href']})" if h.get("_href") else title
+        out.append(" · ".join(x for x in (page, _esc(h.get("host"))) if x))
+    if h.get("_show"):
+        out.append(f"[{_esc(tr('Show the place'))}]({h['_show']})")
+    return "\n\n".join(out)
+
+
+def _recall_hit(h) -> str:
+    """One place Recall found: the page, where and when, the words as they
+    stood there, and the two buttons the window gave it."""
+    if h.get("note"):
+        return _recall_note(h)
+    title = _esc(h.get("title") or h.get("host") or tr("(no title)"))
+    if h.get("_href"):
+        title = f"[{title}]({h['_href']})"
+    where = " · ".join(x for x in (_esc(h.get("host")), when(h.get("time")),
+                                   tr("about {n} min", n=max(1, round(h["spent"] / 60000))) if (h.get("spent") or 0) >= 45000 else "",
+                                   tr("you typed this") if h.get("typed") else "") if x)
+    quote = " ".join(str(h.get("quote") or "").split())
+    if len(quote) > QUOTE_MAX:
+        quote = quote[:QUOTE_MAX - 1].rstrip() + "…"
+    out = [f"**{title}**  \n{where}" if where else f"**{title}**"]
+    if quote:
+        out.append("> " + _esc(quote))
+    buttons = [f"[{_esc(label)}]({h[key]})" for key, label in (("_show", tr("Show the place")),
+                                                             ("_read", tr("Read here"))) if h.get(key)]
+    if buttons:
+        out.append("\u2003".join(buttons))
+    return "\n\n".join(out)
+
+
+def _recall(c) -> str:
+    # A line of its own between two hits: Qt sets no space between paragraphs.
+    return "\n\n\u00a0\n\n".join(_recall_hit(h) for h in (c.get("hits") or [])[:MAX_ROWS] if isinstance(h, dict))
+
+
 # Cards that list rows, and the field holding them. A bot often searches a
 # few times for one answer ("Stromrechnung", then "Strom", then reads two
 # documents): each search brought its own card, 22 documents in five cards
 # (seen live 2026-11-23). Within one answer they show as one card per kind.
 LISTS = {"events_found": "events", "tasks_found": "tasks", "contacts_found": "contacts", "contact_picker": "contacts",
-         "documents_found": "documents", "bills_found": "bills", "photos_found": "photos"}
+         "documents_found": "documents", "bills_found": "bills", "photos_found": "photos", "recall_found": "hits"}
 
 
 def _row_key(row: dict):
-    for k in ("id", "doc_id", "uid", "event_id", "task_id", "contact_id", "bill_id"):
+    for k in ("id", "doc_id", "uid", "event_id", "task_id", "contact_id", "bill_id", "block"):
         if row.get(k) not in (None, ""):
             return (k, str(row[k]))
     return tuple(sorted((k, str(v)) for k, v in row.items() if not k.startswith("_") and k != "url"))
@@ -397,6 +482,8 @@ def to_markdown(cards, today=None) -> str:
             md = _rows(c.get("bills"), _bill, tr("Bills"))
         elif kind == "email_ready":
             md = _email(c)
+        elif kind == "mail_draft":
+            md = _mail_draft(c)
         elif kind == "email_sent":
             md = _email_sent(c)
         elif kind == "done":
@@ -417,12 +504,17 @@ def to_markdown(cards, today=None) -> str:
             md = _whatsapp(c)
         elif kind == "photos_found":
             md = _photos(c)
+        elif kind == "recall_found":
+            md = _recall(c)
+        elif kind == "screenshot":
+            md = f"![photo]({c['_thumb']})" + (f"\n\n[{tr('Show in folder')}]({c['_folder']})" if c.get("_folder") else "") if c.get("_thumb") else ""
         else:
             md = ""
         if md:
             buttons = [f"[{_esc(a.get('label') or a.get('id') or '?')}]({a['_href']})"
                        for a in c.get("actions") or [] if isinstance(a, dict) and a.get("_href")]
-            if buttons and not c.get("_done"):          # a closed card has nothing left to press
+            # a closed card has nothing left to press; the window has real buttons for a question of its own
+            if buttons and not c.get("_done") and not (kind == "approval" and c.get("own")):
                 md += "\n\n" + "\u2003".join(buttons)
             blocks.append(md)
     return "\n\n".join(blocks)

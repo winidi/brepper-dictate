@@ -106,11 +106,11 @@ cat > "$PKG/DEBIAN/control" <<EOF
 Package: dictate
 Version: $VERSION
 Architecture: amd64
-Maintainer: winidi <https://github.com/winidi/dictate>
+Maintainer: winidi <https://github.com/winidi/brepper-dictate>
 Installed-Size: $SIZE_KB
 Section: utils
 Priority: optional
-Homepage: https://github.com/winidi/dictate
+Homepage: https://github.com/winidi/brepper-dictate
 Depends: libc6 (>= 2.35), libstdc++6, libportaudio2, libasound2 | libasound2t64, libglib2.0-0 | libglib2.0-0t64, libfontconfig1, libfreetype6, libx11-6, libx11-xcb1, libxcb1, libxcb-cursor0, libxkbcommon0, libxkbcommon-x11-0, libdbus-1-3, libegl1, libgl1, openssl
 Recommends: xdotool, xclip, x11-utils, wtype, ydotool, libnotify-bin, pkexec | policykit-1
 Description: Voice dictation to the keyboard, offline or through a server

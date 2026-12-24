@@ -256,7 +256,8 @@ def test_old_usage_lines_with_two_values_still_read(tmp_path):
 
 
 def test_old_history_lines_read_next_to_kept_ones(server):
-    old = {"time": "2026-11-07T10:00:00+01:00", "app": "word", "title": "", "seconds": 3.0, "raw": "alt",
+    yesterday = time.strftime("%Y-%m-%dT10:00:00+01:00", time.localtime(time.time() - 86400))      # (the server keeps 30 days)
+    old = {"time": yesterday, "app": "word", "title": "", "seconds": 3.0, "raw": "alt",
            "text": "Alte Zeile.", "words": 2, "provider": "parakeet_local", "mode": ""}
     server.history.write_text(json.dumps(old) + "\n", encoding="utf-8")
     server.store.set_store_dictations(server.anna, "ask")

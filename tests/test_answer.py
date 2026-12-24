@@ -1,5 +1,6 @@
 """The answer window, offscreen: streaming from a worker thread, buttons, Esc, placement."""
 import threading
+import types
 
 import pytest
 
@@ -38,6 +39,36 @@ def test_waiting_state_shows_question_and_disables_buttons(win):
     assert win.view.isHidden()
     assert win.text() == ""
     assert not win.copy_btn.isEnabled() and not win.insert_btn.isEnabled()
+
+
+def test_a_screenshot_is_shown_small_and_opens_large(app, win, monkeypatch, tmp_path):
+    import pc_shot
+    import sources
+    from PyQt6.QtGui import QImage
+    img = QImage(1400, 600, QImage.Format.Format_RGB32)
+    img.fill(0x3366FF)
+    win.show_at(screen_rect().center(), "Mach einen Screenshot vom Graphen")
+    win.add_cards([pc_shot.card(pc_shot.Shot(str(tmp_path / "Graph.png"), "Graph", (1400, 600), pc_shot.png(img)))])
+    win.append_text("Graph: kopiert und gespeichert.")
+    win.finish()
+    app.processEvents()
+    small = win.view.images["thumb/0.1"]
+    assert small.width() <= answer.SHOT_W * win.view.devicePixelRatioF() + 1 and "brepper:thumb/0.1" in win._display() and "brepper:folder/0" in win._display()
+    did = []
+    monkeypatch.setattr(sources, "show_picture", lambda tile, n: did.append((tile[0].width(), tile[2])))
+    monkeypatch.setattr(sources, "show_in_folder", did.append)
+    win._on_link(answer.QUrl("brepper:shot/0"))
+    win._on_link(answer.QUrl("brepper:folder/0"))
+    assert did == [(1400, "Graph"), str(tmp_path / "Graph.png")]
+
+
+def test_a_bot_cannot_have_a_file_opened_with_a_screenshot_card(app, win):
+    win.show_at(screen_rect().center(), "q")
+    win.add_cards([{"type": "screenshot", "name": "x", "path": r"\\\\server\\share\\x.png", "png": "abc", "_thumb": "brepper:thumb/0", "_folder": "brepper:folder/0"}])
+    win.append_text("Hier.")
+    win.finish()
+    app.processEvents()
+    assert not win._shots and "folder" not in win._display() and "thumb" not in win._display()
 
 
 def test_streaming_from_a_worker_thread(app, win):
@@ -934,3 +965,64 @@ def test_a_question_of_hermes_nobody_answered_says_so_when_the_turn_ends(win):
     assert "Not answered" in win.view.toPlainText()
     win._on_link(QUrl("brepper:say/1"))
     assert answered == []
+
+
+# --- text others wrote loads nothing and starts nothing ------------------------------
+
+@pytest.mark.parametrize("view", ["answer", "talk"])
+def test_a_picture_named_in_an_answer_is_not_fetched(app, tmp_path, view):
+    from PyQt6.QtCore import QUrl
+    from PyQt6.QtGui import QImage, QTextDocument
+    pic = tmp_path / "x.png"
+    img = QImage(8, 8, QImage.Format.Format_RGB32)
+    img.fill(0)
+    assert img.save(str(pic))
+    v = answer.AnswerView() if view == "answer" else answer.QuietBrowser()
+    url = QUrl.fromLocalFile(str(pic))
+    v.setMarkdown(f"Hier: ![x]({url.toString()})")
+    got = v.document().resource(QTextDocument.ResourceType.ImageResource.value, url)
+    assert isinstance(got, QImage) and got.isNull()
+
+
+@pytest.mark.parametrize("url, opens", [("https://example.org/a", True), ("mailto:a@example.org", True), ("file:///C:/x.exe", False),
+                                        ("file://server/share/x", False), ("ms-settings:display", False), ("javascript:alert(1)", False)])
+def test_a_link_in_an_answer_opens_only_the_web(app, monkeypatch, url, opens):
+    from PyQt6.QtCore import QUrl
+    opened = []
+    monkeypatch.setattr(answer, "QDesktopServices", types.SimpleNamespace(openUrl=lambda u: opened.append(u.toString()) or True))
+    w = answer.AnswerWindow()
+    w._on_link(QUrl(url))
+    assert bool(opened) is opens
+    assert ("Only web addresses" in w.status.text()) is not opens
+    w.close()
+
+
+def test_a_windows_title_with_markup_is_shown_as_it_is(app):
+    w = answer.AnswerWindow()
+    w._set_heading(types.SimpleNamespace(app="Brave", window_title="<img src='file://server/x.png'>", url="", process="brave"))
+    assert "<img" not in w.head.toolTip() and "&lt;img" in w.head.toolTip()
+    w.close()
+
+
+def test_a_list_of_places_is_shown_from_its_first_one(app):
+    def found(n):
+        return {"type": "recall_found", "uid": f"u{n}", "hits": [
+            {"title": f"Seite {n}.{i}", "host": "a.example", "time": 1797950000000, "quote": "Ein Satz. " * 12,
+             "url": f"https://a.example/{n}/{i}", "link": "", "lines": [], "block": i, "page": i} for i in range(6)]}
+    w = answer.AnswerWindow()
+    w.show_at(QPoint(10, 10), "Welche Seiten waren das?")
+    w._on_chunk("Das waren sie:")
+    w._on_cards([found(1)])
+    w._on_done()
+    app.processEvents()
+    bar = w.view.verticalScrollBar()
+    assert bar.maximum() > 100 and bar.value() == 0
+    w.start_follow_up("Und gestern?")
+    w._on_chunk("Gestern diese:")
+    w._on_cards([found(2)])
+    w._on_done()
+    app.processEvents()
+    top = w.view.cursorForPosition(QPoint(5, 5)).block()
+    seen = [top.text(), top.next().text(), top.next().next().text()]
+    assert "Und gestern?" in seen or any("Gestern diese" in x for x in seen), seen
+    w.close()

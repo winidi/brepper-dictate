@@ -1,0 +1,174 @@
+{
+  "about": "Pages Mitlesen does not read unless the owner chose to record their kind. Each pattern is a regular expression, matched without regard to case against the whole address (scheme, host, port, path, query, fragment) of a page or frame. A blob: address is matched by the address inside it. A frame or document without an http(s) address of its own is blocked when the document that made it, an ancestor frame or the tab's page is blocked. Each category is a kind of page the owner may choose to record (setting readCategories: { \"<category>\": true|false, \"*\": true|false }; a category not named takes the value of \"*\", without that its \"read\" here, absent meaning false). A category that is read is not in force: its pages are read like any other (password and card fields and what was typed into them never), and every block recorded from them carries the category's name as `category`. \"label\" is the category's name on the options page (de, en). The user's own list is always in force.",
+  "categories": {
+    "mail": {
+      "label": {
+        "de": "E-Mail (Webmail, Postfächer)",
+        "en": "E-mail (webmail, mailboxes)"
+      },
+      "read": true,
+      "covers": "Hosts whose first label is mail, mails, webmail, email, e-mail, mailbox, postfach, owa, roundcube, horde or squirrelmail (a host named mail is not blocked for its name where the path begins with /archives/, /pipermail/, /hyperkitty/ or /mailman3/: public archives of mailing lists); Outlook on the web; the web apps of Fastmail, iCloud (mail, messages, contacts, calendar, notes, reminders, photos, drive, find), GMX and WEB.DE (navigator), Tuta and Proton; a first path segment mail, webmail, owa or e-mail; a path segment inbox, posteingang, mailbox, outbox, postausgang or compose anywhere in the path; the web mail of OX App Suite (an appsuite path), Roundcube (a query _task=mail or _task=addressbook), Nextcloud (apps/mail) and SOGo (a sogo/so path).",
+      "patterns": [
+        "^https?://(?:mails|webmail|email|e-mail|mailbox|postfach|owa|roundcube|horde|squirrelmail)\\.",
+        "^https?://mail\\.(?![^/?#]*/(?:archives|pipermail|hyperkitty|mailman3)(?:[/?#]|$))",
+        "^https?://outlook\\.(?:live|office|office365)\\.com(?::\\d+)?(?:[/?#]|$)",
+        "^https?://app\\.fastmail\\.com(?::\\d+)?(?:[/?#]|$)",
+        "^https?://(?:www\\.)?fastmail\\.com/(?:mail|login)(?:[/?#]|$)",
+        "^https?://(?:www\\.)?icloud\\.com/(?:mail|messages|contacts|calendar|notes|reminders|photos|iclouddrive|find)(?:[/?#]|$)",
+        "^https?://(?:navigator|3c|3c-bap|bap)\\.(?:gmx\\.(?:net|de|at|ch|com)|web\\.de)(?::\\d+)?(?:[/?#]|$)",
+        "^https?://(?:app\\.tuta\\.com|app\\.tutanota\\.com|account\\.proton\\.me|calendar\\.proton\\.me|drive\\.proton\\.me)(?::\\d+)?(?:[/?#]|$)",
+        "^https?://[^/?#]+/(?:[a-z]{2}(?:[-_][a-z]{2})?/)?(?:mail|webmail|owa|e-mail)(?:[/?#]|$)",
+        "^https?://[^/?#]+/(?:[^?#]*/)?(?:inbox|posteingang|mailbox|outbox|postausgang|compose)(?:[/?#;.]|$)",
+        "^https?://[^/?#]+/(?:[^?#]*/)?appsuite(?:[/?#]|$)",
+        "^https?://[^?#]+\\?(?:[^#]*&)?_task=(?:mail|addressbook)(?:[&#]|$)",
+        "^https?://[^/?#]+/(?:[^?#]*/)?apps/mail(?:[/?#]|$)",
+        "^https?://[^/?#]+/(?:[^?#]*/)?sogo/so/"
+      ]
+    },
+    "messengers": {
+      "label": {
+        "de": "Messenger und Direktnachrichten",
+        "en": "Messengers and direct messages"
+      },
+      "read": false,
+      "covers": "WhatsApp Web, Telegram Web, Slack (app and workspace message pages), Element, Google Chat and Messages, Skype Web, Microsoft Teams, Threema Web, Wire, Discord channels, Messenger, Facebook and Instagram direct messages, X/Twitter messages, LinkedIn messaging, Reddit messages and chat; a first path segment messages, chat, chats, direct, dm or dms; a path segment messaging, conversations, private-messages, privatenachrichten, direct-messages or direktnachrichten anywhere; messages, conversations or inbox below a user or member path; the private-message pages private.php, ucp.php and messenger.php; Microsoft Teams on cloud.microsoft; chat rooms by their routes: Matrix rooms (#/room/… and room/ followed by !, # or @), Zulip (#narrow/…), Nextcloud Talk (apps/spreed, call/ and a room token), direct messages messages/@….",
+      "patterns": [
+        "^https?://(?:web\\.whatsapp\\.com|webk?\\.telegram\\.org|weba?\\.telegram\\.org|app\\.slack\\.com|app\\.element\\.io|chat\\.google\\.com|messages\\.google\\.com|web\\.skype\\.com|teams\\.microsoft\\.com|teams\\.live\\.com|teams\\.cloud\\.microsoft|chat\\.reddit\\.com|web\\.threema\\.ch|app\\.wire\\.com)(?::\\d+)?(?:[/?#]|$)",
+        "^https?://[a-z0-9-]+\\.slack\\.com/(?:messages|archives|client|team)(?:[/?#]|$)",
+        "^https?://(?:www\\.|ptb\\.|canary\\.)?discord(?:app)?\\.com/(?:channels|app)(?:[/?#]|$)",
+        "^https?://(?:www\\.)?messenger\\.com(?::\\d+)?(?:[/?#]|$)",
+        "^https?://(?:[a-z]+\\.)?facebook\\.com/(?:messages|messenger)(?:[/?#]|$)",
+        "^https?://(?:www\\.)?instagram\\.com/direct(?:[/?#]|$)",
+        "^https?://(?:www\\.|mobile\\.)?(?:x|twitter)\\.com/(?:messages|i/chat)(?:[/?#]|$)",
+        "^https?://(?:www\\.)?linkedin\\.com/messaging(?:[/?#]|$)",
+        "^https?://(?:www\\.|old\\.|new\\.|sh\\.)?reddit\\.com/(?:message|chat)(?:[/?#]|$)",
+        "^https?://[^/?#]+/(?:[a-z]{2}(?:[-_][a-z]{2})?/)?(?:messages|chat|chats|direct|dm|dms)(?:[/?#]|$)",
+        "^https?://[^/?#]+/(?:[^?#]*/)?(?:messaging|conversations|private-messages|private_messages|privatemessages|privatenachrichten|direct-messages|direktnachrichten)(?:[/?#;.]|$)",
+        "^https?://[^/?#]+/(?:[^?#]*/)?(?:u|user|users|member|members|profile|profiles)/[^/?#]+/(?:messages|conversations|inbox)(?:[/?#]|$)",
+        "^https?://[^/?#]+/(?:[^?#]*/)?(?:private|ucp|messenger)\\.php(?:[?#]|$)",
+        "^https?://[^#]*#!?/room/",
+        "^https?://[^/?#]+/(?:[^?#]*/)?room/[!#@]",
+        "^https?://[^#]*#narrow/",
+        "^https?://[^/?#]+/(?:[^?#]*/)?(?:apps/spreed|call/[a-z0-9]{8})(?:[/?#]|$)",
+        "^https?://[^/?#]+/(?:[^?#]*/)?messages/@"
+      ]
+    },
+    "banking": {
+      "label": {
+        "de": "Online-Banking",
+        "en": "Online banking"
+      },
+      "read": false,
+      "covers": "Hosts whose first label is banking, onlinebanking, online-banking, ebanking, e-banking, netbanking, internetbanking, homebanking, mobilebanking, meine, kunde, kunden, konto or brokerage; the web apps of N26, Revolut, Trade Republic, Vivid, bunq, Tomorrow, C24, Qonto, Kontist; account pages of Wise and Scalable Capital; a path segment onlinebanking, online-banking, online_banking, banking, banking-private, banking-business, ebanking, e-banking, netbanking, internetbanking, homebanking, umsaetze, umsatzanzeige, umsatzuebersicht, finanzstatus, finanzuebersicht, kontoauszug, kontoauszuege, kontouebersicht, ueberweisung, dauerauftraege, depotuebersicht, postbox or elektronisches-postfach anywhere in the path.",
+      "patterns": [
+        "^https?://(?:banking|onlinebanking|online-banking|ebanking|e-banking|netbanking|internetbanking|homebanking|mobilebanking|meine|kunde|kunden|konto|brokerage)\\.",
+        "^https?://app\\.(?:n26\\.com|revolut\\.com|traderepublic\\.com|vivid\\.money|bunq\\.com|tomorrow\\.one|c24\\.de|qonto\\.com|kontist\\.com)(?::\\d+)?(?:[/?#]|$)",
+        "^https?://(?:www\\.)?wise\\.com/(?:home|balances|send|transactions|account|recipients)(?:[/?#]|$)",
+        "^https?://(?:[a-z]+\\.)?scalable\\.capital/(?:broker|cockpit|depot|savings)(?:[/?#]|$)",
+        "^https?://[^/?#]+/(?:[^?#]*/)?(?:onlinebanking|online-banking|online_banking|banking|banking-private|banking-business|ebanking|e-banking|netbanking|internetbanking|homebanking|umsaetze|umsatzanzeige|umsatzuebersicht|finanzstatus|finanzuebersicht|kontoauszug|kontoauszuege|kontouebersicht|ueberweisung|dauerauftraege|depotuebersicht|postbox|elektronisches-postfach)(?:[/?#;.]|$)"
+      ]
+    },
+    "payment": {
+      "label": {
+        "de": "Bezahldienste (PayPal, Stripe, Klarna …), Rechnungs- und Wallet-Seiten",
+        "en": "Payment services, billing and wallet pages"
+      },
+      "read": false,
+      "covers": "PayPal (all of it), Stripe checkout, payment and dashboard hosts, Google Pay and Google Payments, the payment providers Adyen, Braintree, Klarna, Mollie, Sofort, paysafecard, Skrill, Unzer, Computop, Payone, Worldpay, GoCardless, giropay and paydirekt; hosts whose first label is pay, payment, payments, billing, zahlung or bezahlen; the payment and account pages of Amazon; a path segment billing or wallet anywhere in the path. Checkout and cart pages of shops are in the category sign-up and checkout.",
+      "patterns": [
+        "^https?://(?:[^/?#]*\\.)?paypal\\.(?:com|me|de)(?::\\d+)?(?:[/?#]|$)",
+        "^https?://(?:checkout|js|m|hooks|connect|dashboard|billing|invoice|pay|buy)\\.stripe\\.(?:com|network)(?::\\d+)?(?:[/?#]|$)",
+        "^https?://(?:pay|payments|wallet)\\.google\\.com(?::\\d+)?(?:[/?#]|$)",
+        "^https?://(?:[^/?#]*\\.)?(?:adyen|adyenpayments|braintreegateway|klarna|mollie|sofort|paysafecard|skrill|unzer|computop|payone|worldpay|gocardless)\\.com(?::\\d+)?(?:[/?#]|$)",
+        "^https?://(?:[^/?#]*\\.)?(?:giropay|paydirekt)\\.de(?::\\d+)?(?:[/?#]|$)",
+        "^https?://(?:pay|payment|payments|billing|zahlung|bezahlen)\\.",
+        "^https?://(?:www\\.)?amazon\\.[a-z.]+/(?:cpe/yourpayments|gp/css|gp/your-account|your-account|ap)(?:[/?#]|$)",
+        "^https?://[^/?#]+/(?:[^?#]*/)?(?:billing|wallet)(?:[/?#;.]|$)"
+      ]
+    },
+    "sign-in": {
+      "label": {
+        "de": "Anmeldeseiten und Kontobereiche",
+        "en": "Sign-in pages and account areas"
+      },
+      "read": false,
+      "covers": "Hosts whose first label is login, logon, signin, sign-in, sso, auth, oauth, account, accounts, myaccount, id, identity, idp, secure, passport, anmelden or anmeldung; Apple ID, Microsoft and Google account hosts; the identity providers Okta, Auth0, OneLogin, Duo, Ping Identity, JumpCloud; a path segment login, log-in, log_in, logon, signin, sign-in, sign_in, anmelden, einloggen, oauth, oauth2, sso, saml, saml2, authorize, password, passwort, password_reset, password-reset, reset-password, reset_password, forgot-password, forgot_password, lostpassword, passwort-vergessen, 2fa, mfa, two-factor, two_factor, totp or otp anywhere in the path (also with a file extension such as login.php); wp-login.php and wp-admin; session/new and sessions/new; a first path segment auth, account, accounts, my-account, myaccount, mein-konto, kundenkonto, session or sessions; security, password, token, key, billing and e-mail settings below a settings path; a query parameter action, mode, do, page, view, cmd or act set to login, logon, signin, sign-in, lostpassword, lostpw, resetpass, rp or password; single sign-on: hosts whose first label is sts; a path segment oidc or saml, login, logon or signin after user, member, account, customer, client, admin, staff, partner, portal or secure (user-login), or before oidc, saml, sso, oauth, callback or redirect (signin-oidc); the paths of AD FS (adfs/), Keycloak (protocol/openid-connect/), Shibboleth (idp/profile/, Shibboleth.sso/) and SimpleSAMLphp (simplesaml/); a path segment or file name that begins or ends with login, logon, signin, sign-in, anmeldung, anmelden or einloggen (kunden-login, LoginForm.aspx); the form handlers j_security_check and my.policy; a query value that ends in /login. Sign-up pages are in the category sign-up and checkout.",
+      "patterns": [
+        "^https?://(?:login|logon|signin|sign-in|sso|auth|oauth|account|accounts|myaccount|id|identity|idp|secure|sts|passport|anmelden|anmeldung)\\.",
+        "^https?://(?:appleid\\.apple\\.com|idmsa\\.apple\\.com|account\\.apple\\.com|login\\.microsoftonline\\.com|login\\.live\\.com|account\\.microsoft\\.com|account\\.live\\.com|myaccount\\.google\\.com)(?::\\d+)?(?:[/?#]|$)",
+        "^https?://(?:[^/?#]*\\.)?(?:okta|okta-emea|oktapreview|auth0|onelogin|duosecurity|pingidentity|jumpcloud)\\.com(?::\\d+)?(?:[/?#]|$)",
+        "^https?://[^/?#]+/(?:[^?#]*/)?(?:login|log-in|log_in|logon|signin|sign-in|sign_in|anmelden|einloggen|oauth|oauth2|sso|saml|saml2|authorize|password|passwort|password_reset|password-reset|reset-password|reset_password|forgot-password|forgot_password|lostpassword|passwort-vergessen|2fa|mfa|two-factor|two_factor|totp|otp)(?:[/?#;.]|$)",
+        "^https?://[^/?#]+/(?:[^?#]*/)?(?:wp-login\\.php|wp-admin)(?:[/?#]|$)",
+        "^https?://[^/?#]+/(?:[^?#]*/)?(?:session|sessions)/new(?:[/?#]|$)",
+        "^https?://[^/?#]+/(?:[a-z]{2}(?:[-_][a-z]{2})?/)?(?:auth|account|accounts|my-account|myaccount|mein-konto|kundenkonto|session|sessions)(?:[/?#]|$)",
+        "^https?://[^/?#]+/(?:[^?#]*/)?settings/(?:security|password|passwords|tokens|keys|ssh|apps|applications|billing|payment|payments|emails|two_factor_authentication|2fa)(?:[/?#]|$)",
+        "^https?://[^?#]+\\?(?:[^#]*&)?(?:action|mode|do|page|view|cmd|act)=(?:login|logon|signin|sign-in|lostpassword|lostpw|resetpass|rp|password)(?:[&#]|$)",
+        "^https?://[^/?#]+/(?:[^?#]*/)?(?:(?:user|member|account|customer|client|admin|staff|partner|portal|secure)[-_](?:login|logon|signin|sign-in|sign_in)|(?:login|logon|signin|sign-in|sign_in)[-_](?:oidc|saml2?|sso|oauth2?|callback|redirect)|oidc|saml2?)(?:[/?#;.]|$)",
+        "^https?://[^/?#]+/(?:[^?#]*/)?(?:adfs|simplesaml|shibboleth\\.sso)/",
+        "^https?://[^/?#]+/(?:[^?#]*/)?(?:protocol/openid-connect|idp/profile)/",
+        "^https?://[^/?#]+/(?:[^?#]*/)?(?:(?:login|logon|signin|sign-in|sign_in|anmeldung|anmelden|einloggen)[^/?#;]*|[^/?#;]*(?:login|logon|signin|sign-in|sign_in|anmeldung|anmelden|einloggen)(?:\\.[a-z0-9]{1,8})?|j_security_check|my\\.policy)(?:[/?#;]|$)",
+        "^https?://[^?#]+\\?(?:[^#]*[&;])?[^&#=;]*=[^&#;]*(?:/|%2f)(?:login|logon|signin|sign-in|sign_in|anmeldung|anmelden|einloggen)(?:[&#;]|$)"
+      ]
+    },
+    "sign-up and checkout": {
+      "label": {
+        "de": "Registrierung und Kasse",
+        "en": "Sign-up and checkout"
+      },
+      "read": true,
+      "covers": "Sign-up and checkout pages. Hosts whose first label is register, signup, checkout or kasse; a path segment signup, sign-up, sign_up, register, registration, registrieren or registrierung anywhere in the path (also with a file extension such as register.php); a query parameter action, mode, do, page, view, cmd or act set to register or signup; the cart and checkout pages of Amazon (gp/buy, gp/cart, checkout); a path segment checkout, checkouts, checkoutnow, kasse, cart, warenkorb, basket, order-confirmation, bestellbestaetigung, payment, payments, pay, bezahlen, bezahlung, zahlung or zahlungsart anywhere in the path. An address that a pattern of another category names stays blocked while that category is in force: a checkout on a payment provider's host, a sign-up path below a first segment account (/account/register), a segment that begins or ends with login (/login-register).",
+      "patterns": [
+        "^https?://(?:register|signup)\\.",
+        "^https?://(?:checkout|kasse)\\.",
+        "^https?://[^/?#]+/(?:[^?#]*/)?(?:signup|sign-up|sign_up|register|registration|registrieren|registrierung)(?:[/?#;.]|$)",
+        "^https?://[^?#]+\\?(?:[^#]*&)?(?:action|mode|do|page|view|cmd|act)=(?:register|signup)(?:[&#]|$)",
+        "^https?://(?:www\\.)?amazon\\.[a-z.]+/(?:gp/buy|gp/cart|checkout)(?:[/?#]|$)",
+        "^https?://[^/?#]+/(?:[^?#]*/)?(?:checkout|checkouts|checkoutnow|payment|payments|pay|kasse|bezahlen|bezahlung|zahlung|zahlungsart|cart|warenkorb|basket|order-confirmation|bestellbestaetigung)(?:[/?#;.]|$)"
+      ]
+    },
+    "password managers": {
+      "label": {
+        "de": "Passwort-Manager (Achtung: sichtbar gemachte Passwörter stehen dort als Text auf der Seite und würden mitgespeichert)",
+        "en": "Password managers (note: passwords made visible there are page text and would be recorded)"
+      },
+      "read": false,
+      "covers": "The web vaults of Bitwarden, 1Password, Dashlane, NordPass, Keeper, LastPass, Proton Pass, RoboForm, Enpass and Zoho Vault; hosts whose first label is vault; a first path segment vault, passwords or password-manager.",
+      "patterns": [
+        "^https?://(?:vault\\.bitwarden\\.(?:com|eu)|[a-z0-9-]+\\.1password\\.(?:com|eu|ca)|app\\.dashlane\\.com|app\\.nordpass\\.com|pass\\.proton\\.me|app\\.roboform\\.com|app\\.enpass\\.io|vault\\.zoho\\.(?:com|eu))(?::\\d+)?(?:[/?#]|$)",
+        "^https?://(?:[^/?#]*\\.)?keepersecurity\\.(?:com|eu)/vault(?:[/?#]|$)",
+        "^https?://(?:[^/?#]*\\.)?lastpass\\.com/(?:vault|\\?ac=1)",
+        "^https?://vault\\.",
+        "^https?://[^/?#]+/(?:[a-z]{2}(?:[-_][a-z]{2})?/)?(?:vault|passwords|password-manager)(?:[/?#]|$)"
+      ]
+    },
+    "health portals": {
+      "label": {
+        "de": "Gesundheitsportale",
+        "en": "Health portals"
+      },
+      "read": false,
+      "covers": "Hosts whose first label is mychart, patient, patients, patientenportal, patientportal, epa, erezept or e-rezept; Doctolib account, appointment, document and message pages; a path segment mychart, patientenportal, patient-portal, patientportal, patientenakte, gesundheitsakte, krankenakte, epa, e-rezept, erezept, befunde, laborbefunde, arztbriefe, medical-records, health-records, meine-tk, meine-aok, meine-barmer, meinedak, meine-dak, meine-kkh, meine-hkk, meine-ikk, meine-bkk or onlinefiliale anywhere in the path.",
+      "patterns": [
+        "^https?://(?:mychart|patient|patients|patientenportal|patientportal|epa|erezept|e-rezept)\\.",
+        "^https?://(?:www\\.)?doctolib\\.(?:de|fr|it|nl)/(?:account|appointments|patient|documents|messages)(?:[/?#]|$)",
+        "^https?://[^/?#]+/(?:[^?#]*/)?(?:mychart|patientenportal|patient-portal|patientportal|patientenakte|gesundheitsakte|krankenakte|epa|e-rezept|erezept|befunde|laborbefunde|arztbriefe|medical-records|health-records|meine-tk|meine-aok|meine-barmer|meinedak|meine-dak|meine-kkh|meine-hkk|meine-ikk|meine-bkk|onlinefiliale)(?:[/?#;.]|$)"
+      ]
+    },
+    "translators": {
+      "label": {
+        "de": "Übersetzer und Umformulierer",
+        "en": "Translators and rewriters"
+      },
+      "read": false,
+      "covers": "Pages that give back what was typed in other words (the copy test cannot see a translation or a rewording): hosts whose first label is translate, translator, traductor, tradutor, traduttore or fanyi; DeepL (translator, write), Bing Translator, Papago, Reverso text translation, QuillBot, Wordtune, LibreTranslate and Lingva; a first path segment translator, translate, uebersetzer, übersetzer, text-translation, text-übersetzung, text-uebersetzung, paraphrase, paraphrasing-tool or rewriter.",
+      "patterns": [
+        "^https?://(?:translate|translator|traductor|tradutor|traduttore|fanyi)\\.",
+        "^https?://(?:www\\.)?deepl\\.com/(?:[a-z]{2}/)?(?:translator|write)(?:[/?#-]|$)",
+        "^https?://(?:www\\.|cn\\.)?bing\\.com/translator(?:[/?#]|$)",
+        "^https?://(?:papago\\.naver\\.com|(?:www\\.)?quillbot\\.com|(?:app\\.|www\\.)?wordtune\\.com|(?:www\\.)?libretranslate\\.(?:com|de|org)|lingva\\.ml)(?::\\d+)?(?:[/?#]|$)",
+        "^https?://(?:www\\.)?reverso\\.net/(?:text-translation|text_translation|translation)",
+        "^https?://[^/?#]+/(?:[a-z]{2}(?:[-_][a-z]{2})?/)?(?:translator|translate|uebersetzer|übersetzer|text-translation|text-übersetzung|text-uebersetzung|paraphrase|paraphrasing-tool|rewriter)(?:[/?#]|$)"
+      ]
+    }
+  }
+}

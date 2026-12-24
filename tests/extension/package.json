@@ -1,0 +1,13 @@
+{
+  "name": "brepper-extension-tests",
+  "private": true,
+  "type": "module",
+  "description": "Tests of browser-extension/ in a real Chromium, headless, with a throw-away profile. `npm install` here (node_modules is not in git), or point BREPPER_PLAYWRIGHT at a folder whose node_modules has Playwright; a checkout of brepper-recall beside this one is found by itself.",
+  "scripts": {
+    "test": "node run.mjs",
+    "live": "node live.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.65.0"
+  }
+}

@@ -1,0 +1,31 @@
+# German letter names for initialisms and single letters.
+a    ˈaː
+b    b ˈeː
+c    ts ˈeː
+d    d ˈeː
+e    ˈeː
+f    ˈɛ f
+g    ɡ ˈeː
+h    h ˈaː
+i    ˈiː
+j    j ˈɔ t
+k    k ˈaː
+l    ˈɛ l
+m    ˈɛ m
+n    ˈɛ n
+o    ˈoː
+p    p ˈeː
+q    k ˈuː
+r    ˈɛ ʁ
+s    ˈɛ s
+t    t ˈeː
+u    ˈuː
+v    f ˈaʊ
+w    v ˈeː
+x    ˈɪ k s
+y    ˈʏ p s i l ɔ n
+z    ts ˈɛ t
+ä    ˈɛː
+ö    ˈøː
+ü    ˈyː
+ß    ˈɛ s ts ˈɛ t

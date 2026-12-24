@@ -1,0 +1,26 @@
+# Web and file endings read with "punkt".
+de      letters
+at      letters
+ch      letters
+eu      letters
+uk      letters
+io      letters
+ai      letters
+tv      letters
+fm      letters
+com     word
+org     word
+net     word
+info    word
+app     word
+dev     word
+pdf     letters
+txt     letters
+mp3     letters
+wav     letters
+json    word
+html    letters
+xml     letters
+csv     letters
+py      letters
+js      letters

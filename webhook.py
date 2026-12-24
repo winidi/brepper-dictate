@@ -109,6 +109,10 @@ def send(url, body, timeout=TIMEOUT, http=None) -> str:
     host = host_of(url)
     try:
         r = (http or requests).post(url, json=body, timeout=timeout, headers={"User-Agent": "Brepper"})
+    except requests.ConnectTimeout:
+        # Nothing took the connection: a machine that is off, or (Windows) a
+        # closed port, which Windows retries for about 2 s before giving up.
+        raise RuntimeError(tr("{host} cannot be reached", host=host)) from None
     except requests.Timeout:
         raise RuntimeError(tr("{host} did not answer in time", host=host)) from None
     except requests.RequestException:

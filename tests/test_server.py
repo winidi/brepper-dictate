@@ -97,7 +97,7 @@ class FakeRecognizer:
     created = []
     delay = 0.2
 
-    def __init__(self, num_threads):
+    def __init__(self, num_threads, hinted=False):
         self.num_threads = num_threads
         FakeRecognizer.created.append(num_threads)
 

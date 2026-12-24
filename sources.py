@@ -17,10 +17,13 @@ press is held, dragged and let go while the hotkey is held marks it
 (AreaOverlay shows the frame), and its picture goes instead of the whole
 window's. A single press drags in the window as ever.
 """
+import os
+import subprocess
+import sys
 import time
 
-from PyQt6.QtCore import QPoint, QRect, QRectF, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QGuiApplication, QPainter, QPen, QPixmap
+from PyQt6.QtCore import QPoint, QRect, QRectF, Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QGuiApplication, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 
 import theme
@@ -313,7 +316,7 @@ class _Thumb(QWidget):
         self.setFixedSize(w, h + 18)
         if tile[0] is not None and not tile[0].isNull():
             self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip(" · ".join(x for x in tile[1:] if x))
+        self.setToolTip(theme.plain_tip(" · ".join(x for x in tile[1:] if x)))
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -369,6 +372,17 @@ class PictureWindow(QWidget):
         if self in _open:
             _open.remove(self)
         super().closeEvent(event)
+
+
+def show_in_folder(path):
+    """The folder with that file marked in it (Windows); elsewhere the folder."""
+    path = os.path.abspath(path)
+    if not os.path.exists(path):
+        path = os.path.dirname(path)
+    if sys.platform == "win32" and os.path.isfile(path):
+        subprocess.Popen(f'explorer.exe /select,"{path}"')
+    else:
+        QDesktopServices.openUrl(QUrl.fromLocalFile(path if os.path.isdir(path) else os.path.dirname(path)))
 
 
 def show_picture(tile, number):

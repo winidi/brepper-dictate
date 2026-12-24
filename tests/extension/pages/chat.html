@@ -1,0 +1,12 @@
+<!doctype html><html lang="de"><meta charset="utf-8"><title>Plausch</title>
+<style>body{font:15px sans-serif;margin:0;display:flex;height:100vh}#left{width:300px;border-right:1px solid #ccc;overflow:auto}.c{padding:10px;cursor:pointer}.c.active{background:#dbeafe}.c small{color:#777;display:block}#right{flex:1;display:flex;flex-direction:column}#head{padding:12px;border-bottom:1px solid #ddd;display:flex;gap:10px}#log{flex:1;padding:14px;overflow:auto}#foot{display:flex;padding:10px}#msg{flex:1;border:1px solid #999;padding:8px;min-height:20px}</style>
+<!-- a chat: with ?mark the list marks an entry at once and its chat never opens (the trap), with ?late it opens later -->
+<div id="left"></div><div id="right"><div id="head"><div>●</div><div><div id="who"></div><small>zuletzt heute online</small></div><button aria-label="Anrufen">📞</button></div><div id="log"></div><div id="foot"><div id="msg" contenteditable="true" role="textbox" aria-label="Nachricht"></div><button id="go">Senden</button></div></div>
+<script>
+const P=[["Jonas Weber","Bis morgen dann"],["Petra Klein","Danke dir!"],["Familie Klein","Petra: Wer bringt Salat mit?"],["Anna Schulz","Foto"],["Anna Berger","Passt"]];let at=0;window.sent=[];const q=location.search,$=(i)=>document.getElementById(i);
+const tell=()=>fetch('/state',{method:'POST',body:JSON.stringify({sent:window.sent,open:P[at][0]})}).catch(()=>{});
+const show=()=>{$('who').textContent=P[at][0];$('log').innerHTML=(at===2?'<p><b>Petra Klein</b><br>Wer bringt Salat mit?</p>':'<p>'+P[at][1]+'</p>')};
+P.forEach((p,i)=>{const e=document.createElement('div');e.className='c'+(i?'':' active');e.innerHTML=`<span>${p[0]}</span><small>${p[1]}</small>`;e.onclick=()=>{document.querySelectorAll('.c').forEach((x)=>x.classList.toggle('active',x===e));if(q==='?mark')return;setTimeout(()=>{at=i;$('msg').textContent='';show();tell()},q==='?late'?700:0)};$('left').append(e)});
+const go=()=>{const s=$('msg').innerText.trim();if(!s)return;window.sent.push(P[at][0]+': '+s);const p=document.createElement('p');p.textContent='Ich: '+s;$('log').append(p);$('msg').textContent='';tell()};
+$('go').onclick=go;$('msg').onkeydown=(e)=>{if(e.key==='Enter'){e.preventDefault();go()}};show();
+</script></html>

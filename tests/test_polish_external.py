@@ -149,3 +149,23 @@ def test_an_answer_cut_off_is_not_typed():
     done = {"choices": [{"finish_reason": "stop", "message": {"content": "<think>x</think>Fertig."}}]}
     assert polish.answer_text(done) == "<think>x</think>Fertig."
     assert polish._clean(polish.answer_text(done)) == "Fertig."
+
+
+def test_the_built_in_model_has_room_for_a_page_when_recall_or_the_pc_control_is_on(monkeypatch):
+    made = []
+
+    class Fake:
+        def __init__(self, model_id, device, threads, parallel=0, ctx_size=0):
+            self.model_id, self.device, self.threads, self.parallel, self.ctx_size = model_id, device, threads, parallel, ctx_size
+            made.append(ctx_size)
+        start = stop = lambda self: None
+        alive = lambda self: True
+    monkeypatch.setattr(polish, "Server", Fake)
+    monkeypatch.setattr(polish, "installed", lambda cfg: True)
+    monkeypatch.setattr(polish, "_server", None)
+    cfg = {"polish_enabled": True}
+    for more in ({}, {}, {"pc_enabled": True}, {"recall_enabled": True}, {}):
+        polish.get_server({**cfg, **more})
+    assert made == [4096, 16384, 4096]
+    cmd = polish.server_command(polish.Path("s"), polish.Path("m"), 1, "cpu", 4, ctx_size=16384)
+    assert cmd[cmd.index("-c") + 1] == "16384"

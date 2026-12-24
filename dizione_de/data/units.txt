@@ -1,0 +1,38 @@
+# German units after numbers: abbr  singular  plural  [exact]
+km      Kilometer         Kilometer
+cm      Zentimeter        Zentimeter
+mm      Millimeter        Millimeter
+nm      Nanometer         Nanometer
+kg      Kilogramm         Kilogramm
+mg      Milligramm        Milligramm
+ml      Milliliter        Milliliter
+km/h    Kilometer pro Stunde   Kilometer pro Stunde
+m/s     Meter pro Sekunde      Meter pro Sekunde
+°c      Grad Celsius      Grad Celsius
+°f      Grad Fahrenheit   Grad Fahrenheit
+°       Grad              Grad
+hz      Hertz             Hertz
+khz     Kilohertz         Kilohertz
+mhz     Megahertz         Megahertz
+ghz     Gigahertz         Gigahertz
+kw      Kilowatt          Kilowatt
+kwh     Kilowattstunde    Kilowattstunden
+mw      Megawatt          Megawatt
+gw      Gigawatt          Gigawatt
+kb      Kilobyte          Kilobyte
+mb      Megabyte          Megabyte
+gb      Gigabyte          Gigabyte
+tb      Terabyte          Terabyte
+ms      Millisekunde      Millisekunden
+min     Minute            Minuten
+std     Stunde            Stunden
+sek     Sekunde           Sekunden
+ha      Hektar            Hektar
+m²      Quadratmeter      Quadratmeter
+m³      Kubikmeter        Kubikmeter
+km²     Quadratkilometer  Quadratkilometer
+m       Meter             Meter             exact
+g       Gramm             Gramm             exact
+l       Liter             Liter             exact
+s       Sekunde           Sekunden          exact
+h       Stunde            Stunden           exact

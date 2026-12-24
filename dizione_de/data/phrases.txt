@@ -1,0 +1,1 @@
+# German phrases (empty by default; words keep standard word boundaries).

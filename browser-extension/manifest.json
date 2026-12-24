@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "Brepper",
+  "version": "1.0.0",
+  "description": "Brepper's part in the browser: remembers what you read (only when you turn on Recall), shows you the place again, and clicks and types for you when you say so. Talks only to Brepper on this computer.",
+  "permissions": [
+    "storage",
+    "webNavigation",
+    "webRequest",
+    "scripting",
+    "alarms"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "action": {
+    "default_popup": "options.html",
+    "default_title": "Brepper"
+  },
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "incognito": "not_allowed",
+  "minimum_chrome_version": "121",
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": false
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAndCxDGBKNAifCh0HALf1iBo4+KSC/qfT0r5/hlu0UNFujaPm5N/5Ytpb9wsfZQJDrQ1BN7ISeJskYthtPvOKy7wpIVxIscKStogUxqlynvWB+NibIdFETiboh3aptx/YxBD3QY1P43IMek8vHOzzVu/bjLm9cF68Nm9aAt2IpgH0S6gtRkYBoXnqaEaBmA088NnlgxyioyPXCeQ8TveWDbnzQg9ZxYCDnIHl2OdOqwZ09gLFl2PwzlhK/d+ddlw0DRCBTHSqUzL+C5jIKF3/gvp1rod0+Tc2/NlAElVO7h9Dwm7Rir3MNUZXV8UWnAr76sg5jNHt3ZbZxamA/zZTjQIDAQAB"
+}

@@ -43,7 +43,7 @@ OMNIBOX_CLASS, FIREFOX_URLBAR_ID = "OmniboxViewViews", "urlbar-input"
 # Places in the interfaces' method tables (IUnknown takes 0-2).
 AUTO_ElementFromHandle, AUTO_GetFocusedElement, AUTO_ControlViewWalker = 6, 8, 14
 EL_GetCurrentPatternAs, EL_ProcessId, EL_ControlType = 14, 20, 21
-EL_HasKeyboardFocus, EL_AutomationId, EL_ClassName = 26, 29, 30
+EL_HasKeyboardFocus, EL_AutomationId, EL_ClassName, EL_IsPassword = 26, 29, 30, 35
 WALK_FirstChild, WALK_NextSibling = 4, 6
 VALUE_CurrentValue, VALUE_CurrentIsReadOnly = 4, 5
 TEXT_GetSelection = 5
@@ -227,6 +227,30 @@ class _Com:
         None when it has none."""
         value = self.pattern(el, UIA_ValuePatternId, IID_ValuePattern)
         return bool(self.int(value, VALUE_CurrentIsReadOnly)) if value else None
+
+
+def password_in_focus(deadline=DEADLINE) -> bool:
+    """Whether the text cursor is in a password field; False also when the
+    program does not say in time."""
+    found, end = [], time.monotonic() + deadline
+
+    def work():
+        com = None
+        try:
+            com = _Com(end)
+            el = com.obj(com.auto, AUTO_GetFocusedElement)
+            found.append(bool(el and com.int(el, EL_IsPassword)))
+        except _Late:
+            pass
+        except Exception:
+            core.log.debug("windows ui automation: password field", exc_info=True)
+        finally:
+            if com is not None:
+                com.close()
+    t = threading.Thread(target=work, name="uia-password", daemon=True)
+    t.start()
+    t.join(deadline + 0.1)
+    return bool(found and found[0])
 
 
 def lookup(hwnd, pid, want_url, deadline=DEADLINE):

@@ -1,0 +1,16 @@
+<!doctype html><html lang="de"><meta charset="utf-8"><title>Posteingang</title>
+<style>body{font:14px sans-serif;margin:0}table{border-collapse:collapse;width:100%}tr{cursor:pointer;border-bottom:1px solid #ddd}td{padding:7px 8px;white-space:nowrap}.star{cursor:pointer}.s{color:#777}#open{padding:20px}</style>
+<!-- a mail list as many are: a table whose lines open with a click, a box to tick and a star in each, long words, no links -->
+<h1 style="font-size:18px;padding:8px">Posteingang</h1><table><tbody id="list"></tbody></table><div id="open">Keine Nachricht geöffnet</div>
+<script>
+const M=[["Stadtwerke Münster","Rechnung","Ihre Rechnung für den Monat November steht jetzt für Sie bereit, der Betrag wird am 5. abgebucht","09:12"],
+["Petra Klein","Fotos vom Sommerfest","Hallo zusammen, hier kommen endlich die Bilder, die ich euch versprochen hatte, viel Spaß beim Ansehen","08:40"],
+["Autohaus Krüger","Rechnung","Vielen Dank für Ihren Besuch in unserer Werkstatt, anbei erhalten Sie die Rechnung über die Inspektion","Gestern"],
+["Zahnarzt Dr. Lang","Ihr Termin","Wir erinnern Sie an Ihren Termin am Montag um 10:30 Uhr, bitte bringen Sie Ihre Versichertenkarte mit","Gestern"],
+["Tierarzt Holm","Ihr Termin","Bello ist am Donnerstag um 16 Uhr zur Impfung angemeldet, bitte denken Sie an den gelben Impfpass","Mo"],
+["Verein der Gartenfreunde","Einladung zur Versammlung","Liebe Mitglieder, wir laden herzlich ein zur Jahresversammlung im Vereinsheim, Tagesordnung im Anhang","So"]];
+window.opened=[];window.ticked=[];window.starred=[];
+M.forEach((m,i)=>{const tr=document.createElement('tr');tr.innerHTML=`<td><div role="checkbox" aria-checked="false" aria-label="Auswählen" tabindex="0" style="width:14px;height:14px;border:1px solid #888"></div></td><td><span class="star" role="button" tabindex="0" aria-label="Nicht markiert">☆</span></td><td><b>${m[0]}</b></td><td><span>${m[1]}</span> <span class="s">– ${m[2]}</span></td><td>${m[3]}</td>`;
+tr.querySelector('[role=checkbox]').onclick=(e)=>{e.stopPropagation();window.ticked.push(m[0]);e.target.setAttribute('aria-checked','true')};tr.querySelector('.star').onclick=(e)=>{e.stopPropagation();window.starred.push(m[0])};
+tr.addEventListener('click',()=>{window.opened.push(m[0]);document.getElementById('open').innerHTML=`<h2>${m[1]}</h2><p>Von: ${m[0]}</p><p>${m[2]}</p>`;fetch('/state',{method:'POST',body:JSON.stringify({opened:window.opened,ticked:window.ticked})}).catch(()=>{})});document.getElementById('list').append(tr)});
+</script></html>

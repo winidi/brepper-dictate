@@ -5,11 +5,11 @@ sounddevice
 pynput
 requests
 numpy
-# Local offline STT: sherpa-onnx runs Parakeet on the CPU, huggingface_hub
-# downloads the model (and the Gemma GGUF for "written text") on demand.
+# Local offline STT: sherpa-onnx runs Parakeet on the CPU; fetch.py downloads
+# the model (and the Gemma GGUF for "written text") on demand.
+onnxruntime>=1.20    # the voice that reads answers aloud (kartoffel_voice.py)
 sherpa-onnx==2.0.1   # 2.0.2 (2026-11-19) came without Linux x86_64 wheels; pin until a release has them
 soundfile
-huggingface_hub
 # "Connect phone": the Dictate server runs inside the app (FastAPI on
 # uvicorn, form uploads need python-multipart) and shows the setup code as
 # a QR code (qrcode, pure Python, drawn with Qt; no Pillow needed).
@@ -22,6 +22,12 @@ cryptography
 # Files a card links to (an invoice from Yorik) open in Brepper: pdfium draws
 # the PDF pages (viewer.py); wheels for Windows, macOS and Linux.
 pypdfium2
+# Spoken answers of the live session with Windows' own voices (speech_out.py); MIT, 0.9 MB together.
+winrt-runtime; sys_platform == "win32"
+winrt-Windows.Foundation; sys_platform == "win32"
+winrt-Windows.Foundation.Collections; sys_platform == "win32"
+winrt-Windows.Media.SpeechSynthesis; sys_platform == "win32"
+winrt-Windows.Storage.Streams; sys_platform == "win32"
 # Linux/Wayland hotkeys read /dev/input directly. There is no wheel; the
 # package is built from source against the kernel headers, which is why
 # install.sh brings a C compiler (build-essential / base-devel).
